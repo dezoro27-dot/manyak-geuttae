@@ -58,6 +58,10 @@
   td small.sub { display: block; color: var(--sub); font-size: 11px; font-weight: 400; }
   tr.best td { background: var(--soft); font-weight: 700; }
   .badge { display: inline-block; font-size: 11px; background: var(--accent); color: #fff; border-radius: 999px; padding: 1px 7px; margin-left: 6px; font-weight: 600; }
+  .demobar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+    background: #ece8fb; color: #3a2d80; border: 1px solid #d6cff5; border-radius: 10px; padding: 10px 14px; margin: 0 0 14px; font-size: 14px; }
+  .demobar button { border-color: #4b3a99; background: #4b3a99; }
+  .demo-open { margin: -6px 0 14px; }
   .banner { display: block; background: #fff3d6; color: #6b4500; border: 1px solid #f0d9a0; border-radius: 10px; padding: 10px 14px; margin: 0 0 14px; text-decoration: none; font-size: 14px; }
   .banner b { color: #4a3000; }
   .account { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 14px; color: var(--sub); }
@@ -127,6 +131,11 @@
 <main>
   <h1>만약 그때</h1>
   <p class="lead">그때 팔지 않았다면, 그때 이 주식을 샀더라면 — 지금 어땠을지 가상으로 계산해 보는 기록장입니다.</p>
+  <div class="demobar" id="demoBar" hidden>
+    <span><b>예시 화면이에요.</b> 1억 원 계좌로 꾸민 가짜 데이터라, 여기서 바꾼 내용은 저장되지 않아요.</span>
+    <button type="button" class="small" id="demoExit">내 데이터로 돌아가기</button>
+  </div>
+  <button type="button" class="small ghost demo-open" id="demoOpen">예시로 둘러보기</button>
   <a class="banner" id="dueBanner" href="#check" hidden></a>
 
   <section id="settings">
@@ -356,7 +365,8 @@ function load() {
   try { const s = localStorage.getItem(KEY); return migrate(s ? JSON.parse(s) : null); }
   catch (e) { return defaults(); }
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+let demo = false;   // 예시 화면일 때는 저장하지 않는다 (내 데이터 보호)
+function save() { if (demo) return; try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
 
 let state = load();
 
@@ -967,13 +977,67 @@ $('bRestore').addEventListener('click', () => {
   try { raw = JSON.parse($('bText').value); } catch (e) { $('bMsg').textContent = '백업 내용을 읽을 수 없습니다. JSON 형식인지 확인해 주세요.'; return; }
   if (!raw || typeof raw !== 'object' || (!raw.holdings && !raw.records)) { $('bMsg').textContent = '만약 그때 백업이 아닌 것 같습니다.'; return; }
   if (!confirm('지금 데이터를 백업 내용으로 바꿀까요?')) return;
+  setDemo(false);
   state = migrate(raw); save(); renderAll(); $('bMsg').textContent = '복원했습니다.';
+});
+
+/* ---------- 예시 화면 ---------- */
+// 날짜는 오늘 기준으로 만들어서 언제 열어도 "3개월 전 결정을 오늘 점검"하는 모습이 된다
+function demoState() {
+  const T = localToday(), m = n => addMonths(T, n);
+  const hist = pts => pts.map(([n, price]) => ({ date: m(n), price }));
+  const f = 0.0025;
+  const nvdaCash = 20 * 250000 * (1 - f), pltrCost = 20 * 170000 * (1 + f);
+  const snap = (n, value, cash, prices) => ({ takenAt: m(n), principal: 100000000, cash, value, prices, shares: {} });
+  return {
+    rate: 3, fee: 0.25, tax: 0, cgt: false, asOf: '', principal: 100000000, cash: nvdaCash - pltrCost,
+    holdings: {
+      NVDA: { shares: 80, price: 300000, avgCost: 180000, history: hist([[-6, 210000], [-4, 230000], [-3, 250000], [-1, 285000], [0, 300000]]) },
+      SNDK: { shares: 250, price: 110000, avgCost: 90000, history: hist([[-6, 80000], [-4, 92000], [-3, 100000], [-1, 95000], [0, 110000]]) },
+      PLTR: { shares: 125, price: 180000, avgCost: 165000, history: hist([[-6, 150000], [-4, 170000], [-3, 200000], [-1, 175000], [0, 180000]]) },
+      MU:   { shares: 200, price: 150000, avgCost: 120000, history: hist([[-6, 110000], [-4, 118000], [-3, 125000], [-1, 140000], [0, 150000]]) },
+      TSLA: { shares: 0, price: 420000, avgCost: null, history: hist([[-6, 300000], [-4, 330000], [-3, 380000], [-1, 400000], [0, 420000]]) },
+    },
+    records: [
+      { id: 'demo1', kind: 'real', date: m(-3), ticker: 'NVDA', side: 'sell', mode: 'qty', amount: 20, price: 250000, rebuy: null,
+        memo: '너무 올라서 일부 차익 실현', checkDate: T, review: '',
+        applied: true, sharesDelta: -20, cashDelta: nvdaCash, snapshot: snap(-3, 100000000, 0, { NVDA: 250000 }) },
+      { id: 'demo2', kind: 'real', date: m(-4), ticker: 'PLTR', side: 'buy', mode: 'qty', amount: 20, price: 170000, rebuy: null,
+        memo: '실적 발표 전에 조금 더 담음', checkDate: m(-1), review: '생각보다 흔들림이 컸다. 그래도 계획대로 들고 간다.',
+        applied: true, sharesDelta: 20, cashDelta: -pltrCost, snapshot: snap(-4, 98500000, nvdaCash, { PLTR: 170000 }) },
+      { id: 'demo3', kind: 'whatif', date: m(-3), ticker: 'MU', side: 'buy', mode: 'amt', amount: 10000000, price: 125000, rebuy: null,
+        memo: '더 살까 하다가 비중이 커질까 봐 참음', checkDate: T, review: '',
+        applied: false, sharesDelta: 0, cashDelta: 0, snapshot: snap(-3, 100000000, 0, { MU: 125000 }) },
+      { id: 'demo4', kind: 'whatif', date: m(-6), ticker: 'TSLA', side: 'buy', mode: 'amt', amount: 10000000, price: 300000, rebuy: null,
+        memo: '살까 하다가 비싸 보여서 안 샀음', checkDate: '', review: '',
+        applied: false, sharesDelta: 0, cashDelta: 0, snapshot: null },
+      { id: 'demo5', kind: 'whatif', date: m(-1), ticker: 'SNDK', side: 'sell', mode: 'qty', amount: 50, price: 95000, rebuy: null,
+        memo: '떨어질 때 팔까 고민했지만 버팀', checkDate: m(2), review: '',
+        applied: false, sharesDelta: 0, cashDelta: 0, snapshot: snap(-1, 103000000, 0, { SNDK: 95000 }) },
+    ],
+  };
+}
+
+function setDemo(on) {
+  demo = on;
+  $('demoBar').hidden = !on; $('demoOpen').hidden = on;
+}
+$('demoOpen').addEventListener('click', () => {
+  setDemo(true); state = migrate(demoState()); resetRecordForm(); renderAll();
+  $('sTicker').value = 'NVDA'; $('sDate').value = addMonths(localToday(), -3); autofillScenarioPrice(); renderScenario();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+$('demoExit').addEventListener('click', () => {
+  setDemo(false); state = load(); resetRecordForm(); renderAll();
+  $('sDate').value = ''; $('sPrice').value = ''; renderScenario();
+  history.replaceState(null, '', location.pathname);
 });
 
 $('rDate').value = localToday(); $('hDate').value = localToday();
 renderScenarioTickers(); autofillScenarioPrice();
 syncCheckDate();
 renderAll(); autofillThenPrice();
+if (new URLSearchParams(location.search).has('demo')) $('demoOpen').click();   // 주소 끝에 ?demo 를 붙이면 바로 예시
 </script>
 </body>
 </html>
