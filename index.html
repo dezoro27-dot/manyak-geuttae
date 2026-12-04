@@ -48,6 +48,8 @@
   .chip button { border: 0; background: none; color: var(--sub); padding: 0 6px; font-size: 14px; line-height: 1; }
   small.auto { color: var(--accent); font-size: 11px; }
   .then small { color: var(--sub); font-size: 11px; }
+  tr.best td { background: var(--soft); font-weight: 700; }
+  .badge { display: inline-block; font-size: 11px; background: var(--accent); color: #fff; border-radius: 999px; padding: 1px 7px; margin-left: 6px; font-weight: 600; }
   section.editing { border-color: var(--accent); box-shadow: 0 0 0 2px var(--soft); }
   .msg { font-size: 13px; color: var(--accent); min-height: 1.4em; margin-top: 6px; }
 </style>
@@ -122,6 +124,23 @@
     </div>
     <p class="hint">차이가 +면 그때의 결정이 더 나았던 것, −면 아쉬웠던 것입니다.
       그때 가격은 가격 이력에서 기록일 당일이나 그 직전 날짜의 가격을 찾아 보여 줍니다.</p>
+  </section>
+
+  <section id="scenario">
+    <h2>시나리오 비교 — 그때 얼마나 팔았다면?</h2>
+    <div class="row">
+      <label>종목<select id="sTicker"></select></label>
+      <label>매도일<input id="sDate" type="date"></label>
+      <label><span>매도가 <small id="sPriceHint" class="auto"></small></span><input id="sPrice" type="number" step="any" min="0"></label>
+      <label>재매수가 (선택)<input id="sRebuy" type="number" step="any" min="0"></label>
+    </div>
+    <div class="table-wrap" style="margin-top:12px">
+      <table>
+        <thead><tr><th class="l">보유 비율</th><th>매도 수량</th><th>지금 현금 가치</th><th>계속 보유했다면</th><th>차이</th><th>보유 대비</th></tr></thead>
+        <tbody id="sBody"></tbody>
+      </table>
+    </div>
+    <p class="hint" id="sNote">기준일·현재가·설정의 수익률과 수수료로 계산합니다. 계산식이 수량에 비례해서, 가장 나은 비율은 늘 10%나 100% 쪽에 나옵니다.</p>
   </section>
 
   <section id="backup">
@@ -340,7 +359,43 @@ function renderSummary() {
     k('보유 평가액 대비', value > 0 ? signed(total / value * 100, 2) + '%' : '–', cls(total));
 }
 
-function renderAll() { renderSettings(); renderHoldings(); renderRecords(); renderSummary(); syncFormHints(); }
+/* ---------- 시나리오 비교 ---------- */
+const SCENARIO_PCTS = [10, 20, 30, 50, 100];
+let sPriceAuto = true;
+
+function renderScenarioTickers() {
+  const names = Object.keys(state.holdings).sort(), sel = $('sTicker'), cur = sel.value;
+  sel.innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  if (names.includes(cur)) sel.value = cur;
+}
+
+function autofillScenarioPrice() {
+  const p = priceAt($('sTicker').value, $('sDate').value);
+  if ($('sPrice').value === '' || sPriceAuto) { $('sPrice').value = p ? p.price : ''; sPriceAuto = true; }
+  $('sPriceHint').textContent = p ? `그때 가격 ${fmt(p.price)}${p.date !== $('sDate').value ? ` (${p.date})` : ''}` : '';
+}
+
+function renderScenario() {
+  const ticker = $('sTicker').value, date = $('sDate').value, price = num($('sPrice').value, NaN);
+  const rebuy = $('sRebuy').value === '' ? null : num($('sRebuy').value, null);
+  const h = state.holdings[ticker];
+  const msg = !ticker ? '먼저 보유 종목을 추가해 주세요.' : !(h && h.price > 0) ? '이 종목의 현재가를 넣어 주세요.'
+    : !date ? '매도일을 골라 주세요.' : !(price > 0) ? '매도가를 넣어 주세요.' : '';
+  if (msg) { $('sBody').innerHTML = `<tr><td colspan="6" class="l empty">${msg}</td></tr>`; return; }
+  // 실제 기록과 똑같은 calc()로 계산 (비율 매도 기록을 가정)
+  const rows = SCENARIO_PCTS.map(p => {
+    const c = calc({ ticker, date, side: 'sell', mode: 'pct', amount: p, price, rebuy, memo: '' });
+    return { p, c, hold: c.q * h.price, cash: c.diff + c.q * h.price };
+  });
+  const best = rows.reduce((a, b) => b.c.diff > a.c.diff ? b : a);
+  $('sBody').innerHTML = rows.map(r => `<tr class="${r === best ? 'best' : ''}">
+    <td class="l">${r.p}%${r === best ? '<span class="badge">가장 나음</span>' : ''}</td>
+    <td>${fmt(r.c.q, 4)}</td><td>${fmt(r.cash, 0)}</td><td>${fmt(r.hold, 0)}</td>
+    <td class="${cls(r.c.diff)}">${signed(r.c.diff)}</td>
+    <td class="${cls(r.c.pct)}">${r.c.pct != null ? signed(r.c.pct, 2) + '%' : '–'}</td></tr>`).join('');
+}
+
+function renderAll() { renderSettings(); renderHoldings(); renderRecords(); renderSummary(); syncFormHints(); renderScenarioTickers(); autofillScenarioPrice(); renderScenario(); }
 
 function syncFormHints() {
   const pct = $('rMode').value === 'pct';
@@ -349,8 +404,12 @@ function syncFormHints() {
 }
 
 /* ---------- 이벤트 ---------- */
-for (const id of ['rate', 'fee']) $(id).addEventListener('input', e => { state[id] = num(e.target.value); save(); renderRecords(); renderSummary(); });
-$('asOf').addEventListener('change', e => { state.asOf = e.target.value; save(); renderRecords(); renderSummary(); });
+for (const id of ['rate', 'fee']) $(id).addEventListener('input', e => { state[id] = num(e.target.value); save(); renderRecords(); renderSummary(); renderScenario(); });
+$('asOf').addEventListener('change', e => { state.asOf = e.target.value; save(); renderRecords(); renderSummary(); renderScenario(); });
+
+for (const id of ['sTicker', 'sDate']) $(id).addEventListener('change', () => { autofillScenarioPrice(); renderScenario(); });
+$('sPrice').addEventListener('input', () => { sPriceAuto = false; renderScenario(); });
+$('sRebuy').addEventListener('input', renderScenario);
 
 $('hForm').addEventListener('submit', e => {
   e.preventDefault();
@@ -491,6 +550,7 @@ $('bRestore').addEventListener('click', () => {
 });
 
 $('rDate').value = localToday(); $('hDate').value = localToday();
+renderScenarioTickers(); autofillScenarioPrice();
 renderAll(); autofillThenPrice();
 </script>
 </body>
