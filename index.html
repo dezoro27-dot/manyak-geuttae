@@ -188,14 +188,15 @@
     <div class="account" id="account"></div>
     <form id="hForm" class="row" style="margin-top:14px">
       <label>종목명<input id="hName" required placeholder="예: NVDA"></label>
-      <label>보유수량<input id="hShares" type="number" step="any" min="0" placeholder="또는 아래 금액"></label>
-      <label class="wide">또는 평가금액 (원) <input id="hAmt" type="number" step="any" min="0" placeholder="금액 ÷ 가격으로 수량 계산"></label>
-      <label>가격<input id="hPrice" type="number" step="any" min="0" required></label>
+      <label>보유수량<input id="hShares" type="number" step="any" min="0" placeholder="이미 있으면 비워도 됨"></label>
+      <label>1주 가격 (원)<input id="hPrice" type="number" step="any" min="0" placeholder="또는 평가금액만"></label>
+      <label class="wide">평가금액 (원) <input id="hAmt" type="number" step="any" min="0" placeholder="증권사 앱의 평가금액 그대로 — 1주 가격이나 수량을 자동 계산"></label>
       <label>가격 날짜<input id="hDate" type="date" required></label>
       <label class="wide">평균단가 (양도세용, 선택)<input id="hCost" type="number" step="any" min="0"></label>
       <button type="submit">저장</button>
     </form>
-    <p class="hint">같은 종목명으로 다시 저장하면 수량·가격이 바뀌고, 가격은 날짜와 함께 이력에 쌓입니다.
+    <p class="hint">세 칸 중 두 개만 넣으면 나머지는 계산합니다. 이미 있는 종목은 <b>종목명 + 평가금액</b>만 넣어도 지금 수량으로 1주 가격을 계산해요.
+      같은 종목명으로 다시 저장하면 수량·가격이 바뀌고, 가격은 날짜와 함께 이력에 쌓입니다.
       지난 날짜로 넣으면 이력에만 들어가고 현재가는 그대로입니다.</p>
     <div class="msg" id="hMsg"></div>
     <div class="table-wrap" style="margin-top:6px">
@@ -953,20 +954,50 @@ $('hForm').addEventListener('submit', e => {
   e.preventDefault();
   const name = $('hName').value.trim();
   if (!name) return;
-  const price = num($('hPrice').value), date = $('hDate').value || localToday();
-  const sharesIn = $('hShares').value, amtIn = $('hAmt').value;
-  if (sharesIn === '' && !(amtIn !== '' && price > 0)) { $('hMsg').textContent = '보유수량이나 평가금액 중 하나를 넣어 주세요.'; return; }
+  const date = $('hDate').value || localToday();
+  const f = solveHoldingForm(name);
+  if (f.error) { $('hMsg').textContent = f.error; return; }
+  const { shares, price, calc: calcNote } = f;
   const h = state.holdings[name] || { shares: 0, price, history: [] };
   const latest = h.history.length ? h.history[h.history.length - 1].date : '';
   const isPast = latest && date < latest;   // 지난 날짜 가격은 이력에만
-  h.shares = sharesIn !== '' ? num(sharesIn) : num(amtIn) / price;   // 금액만 넣으면 금액 ÷ 가격
+  h.shares = shares;
   h.avgCost = $('hCost').value === '' ? (h.avgCost ?? null) : num($('hCost').value);   // 비워 두면 기존 값 유지
   if (!isPast) h.price = price;
   upsertHistory(h, date, price);
   state.holdings[name] = h;
   save(); e.target.reset(); $('hDate').value = localToday(); renderAll(); $('rTicker').value = name;
-  $('hMsg').textContent = isPast ? `${name}: ${date} 가격을 이력에 넣었습니다 (현재가는 그대로).`
-    : `${name}: 저장했습니다.${sharesIn === '' ? ` (수량 ${fmt(h.shares, 4)}주로 계산)` : ''}`;
+  $('hMsg').textContent = (isPast ? `${name}: ${date} 가격을 이력에 넣었습니다 (현재가는 그대로).` : `${name}: 저장했습니다.`)
+    + (calcNote ? ` (${calcNote})` : '');
+});
+
+// 수량·1주 가격·평가금액 중 두 개(이미 있는 종목은 평가금액 하나)로 나머지를 계산
+function solveHoldingForm(name) {
+  const sIn = $('hShares').value, pIn = $('hPrice').value, aIn = $('hAmt').value;
+  const old = state.holdings[name];
+  let shares = sIn !== '' ? num(sIn) : null, price = pIn !== '' ? num(pIn) : null;
+  const amt = aIn !== '' ? num(aIn) : null;
+  let calc = '';
+  if (price == null && amt != null) {
+    const s = shares ?? (old && old.shares > 0 ? old.shares : null);
+    if (!(s > 0)) return { error: '1주 가격을 계산하려면 보유수량이 필요해요. 수량을 함께 넣어 주세요.' };
+    price = amt / s; shares = s; calc = `1주 ${fmt(price)}원 = 평가금액 ÷ ${fmt(s, 4)}주`;
+  } else if (price != null && shares == null) {
+    if (amt != null && price > 0) { shares = amt / price; calc = `수량 ${fmt(shares, 4)}주 = 평가금액 ÷ 1주 가격`; }
+    else if (old) shares = old.shares;
+  }
+  if (price == null) return { error: '1주 가격이나 평가금액을 넣어 주세요.' };
+  if (shares == null) return { error: '보유수량이나 평가금액을 넣어 주세요. (관심 종목이면 수량 0)' };
+  return { shares, price, calc };
+}
+
+// 입력하는 동안 무엇으로 저장될지 미리 보여 준다
+for (const id of ['hName', 'hShares', 'hPrice', 'hAmt']) $(id).addEventListener('input', () => {
+  const name = $('hName').value.trim();
+  if (!name || ($('hPrice').value === '' && $('hAmt').value === '')) { $('hMsg').textContent = ''; return; }
+  const f = solveHoldingForm(name);
+  $('hMsg').textContent = f.error ? '' : `→ ${name} ${fmt(f.shares, 4)}주 · 1주 ${fmt(f.price)}원 · 평가금액 ${fmt(f.shares * f.price, 0)}원으로 저장돼요`
+    + (state.holdings[name] && $('hShares').value === '' ? ' (수량은 지금 보유수량)' : '');
 });
 
 $('hBody').addEventListener('click', e => {
