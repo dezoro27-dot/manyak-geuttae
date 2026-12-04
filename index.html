@@ -66,8 +66,26 @@
   .banner b { color: #4a3000; }
   .account { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 14px; color: var(--sub); }
   .account b { color: var(--ink); }
-  .checkdate { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+  .checkdate { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+  .cd-title { font-size: 12px; color: var(--sub); }
+  .cd-title small { display: block; font-size: 11px; }
+  .cd-custom { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .cd-custom input { width: auto; }
   .quick { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 2px; }
+  .quick button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  .checkdate .chips { margin-top: 0; }
+  .tl { border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; display: grid; gap: 2px; }
+  .tl-row { display: grid; grid-template-columns: 92px 1fr; gap: 4px 10px; align-items: start; padding: 6px 0; border-bottom: 1px solid #f0efea; }
+  .tl-row:last-child { border-bottom: 0; }
+  .tl-l { font-size: 13px; font-weight: 600; }
+  .tl-l small { display: block; font-weight: 400; color: var(--sub); font-size: 11px; }
+  .tl-r { font-size: 13px; min-width: 0; }
+  .tl-r .res b { font-size: 14px; }
+  .tl-r .future { color: var(--sub); }
+  .tl-r input { width: 100%; margin-top: 6px; font-size: 13px; padding: 6px 8px; }
+  .tl-r .linkbtn { border: 0; background: none; color: var(--sub); padding: 0 0 0 6px; font-size: 12px; text-decoration: underline; cursor: pointer; }
+  .tl-row.due .tl-l { color: #8a5a00; }
+  .live-label { font-size: 12px; color: var(--sub); margin-top: 4px; }
   .ccard { border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 10px; }
   .ccard.due { border-color: #e6b94d; background: #fffcf3; }
   .ccard.done { opacity: .85; }
@@ -199,14 +217,21 @@
       <label id="rRebuyWrap">재매수가 (선택)<input id="rRebuy" type="number" step="any" min="0"></label>
       <label class="wide" style="flex:1 1 180px">메모 (왜 이렇게 결정했나)<input id="rMemo" placeholder="예: 너무 올라서 일부 차익 실현"></label>
       <div class="wide checkdate">
-        <label>나중에 점검할 날<input id="rCheck" type="date"></label>
+        <div class="cd-title">나중에 점검할 날 <small>여러 개 골라 두면 시점마다 결과를 따로 기록할 수 있어요</small></div>
         <div class="quick" id="rQuick">
-          <button type="button" class="small ghost" data-months="1">1개월 뒤</button>
-          <button type="button" class="small ghost" data-months="3">3개월 뒤</button>
-          <button type="button" class="small ghost" data-months="6">6개월 뒤</button>
-          <button type="button" class="small ghost" data-months="12">1년 뒤</button>
-          <button type="button" class="small ghost" data-months="0">안 함</button>
+          <button type="button" class="small ghost" data-preset="1w" aria-pressed="false">1주 뒤</button>
+          <button type="button" class="small ghost" data-preset="1m" aria-pressed="false">1개월 뒤</button>
+          <button type="button" class="small ghost" data-preset="3m" aria-pressed="false">3개월 뒤</button>
+          <button type="button" class="small ghost" data-preset="6m" aria-pressed="false">6개월 뒤</button>
+          <button type="button" class="small ghost" data-preset="1y" aria-pressed="false">1년 뒤</button>
+          <button type="button" class="small ghost" data-preset="all">전부</button>
+          <button type="button" class="small ghost" data-preset="none">없음</button>
         </div>
+        <div class="cd-custom">
+          <input id="rCheck" type="date" aria-label="점검할 날 직접 고르기">
+          <button type="button" class="small ghost" id="rCheckAdd">이 날짜 추가</button>
+        </div>
+        <div class="chips" id="rChecksView"></div>
       </div>
       <label class="check wide" id="rApplyWrap"><input type="checkbox" id="rApply" checked> 보유 수량·현금에도 반영 (실제로 사고판 경우)</label>
       <button type="submit" id="rSubmit">추가</button>
@@ -281,7 +306,7 @@
 
 <script>
 const KEY = 'counterfactual-v1';
-const SCHEMA = 5;   // 2: holdings[종목].history 추가 / 3: tax·cgt, holdings[종목].avgCost 추가
+const SCHEMA = 6;   // 6: checkDate·review → checks: [{date, result, review}] (점검일 여러 개)   // 2: holdings[종목].history 추가 / 3: tax·cgt, holdings[종목].avgCost 추가
                     // 4: principal·cash, records의 checkDate·snapshot·review·applied
                     // 5: records의 kind('real'|'whatif'), mode에 'amt'(금액) 추가
 
@@ -305,6 +330,23 @@ const $ = id => document.getElementById(id);
 function defaults() { return { schema: SCHEMA, rate: 3, fee: 0.25, tax: 0, cgt: false, asOf: '', principal: 0, cash: 0, holdings: {}, records: [] }; }
 
 const isDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+// 점검 시점 목록. 옛 기록(schema ≤5)의 checkDate·review 하나는 시점 하나로 옮긴다
+function cleanChecks(r) {
+  let list = Array.isArray(r.checks) ? r.checks
+    : isDate(r.checkDate) ? [{ date: r.checkDate, result: null, review: r.review || '' }] : [];
+  const byDate = {};
+  for (const c of list) {
+    if (!c || !isDate(c.date)) continue;
+    const res = c.result && typeof c.result === 'object' ? {
+      at: isDate(c.result.at) ? c.result.at : c.date, diff: num(c.result.diff), gap: c.result.gap == null ? null : num(c.result.gap, null),
+      retNow: c.result.retNow == null ? null : num(c.result.retNow, null), retAlt: c.result.retAlt == null ? null : num(c.result.retAlt, null),
+      price: num(c.result.price), verdict: String(c.result.verdict || ''),
+    } : null;
+    byDate[c.date] = { date: c.date, result: res, review: String(c.review || '') };
+  }
+  return Object.keys(byDate).sort().map(d => byDate[d]);
+}
+
 // 결정할 때 찍어 둔 계좌 모습. 옛 기록엔 없다(null)
 function cleanSnapshot(s) {
   if (!s || typeof s !== 'object') return null;
@@ -351,9 +393,8 @@ function migrate(raw) {
     rebuy: r.rebuy === '' || r.rebuy == null ? null : num(r.rebuy, null),
     memo: String(r.memo || ''),
     // 4: 미래 점검용. 옛 기록은 점검일 없음·보유 반영 안 됨으로 둔다
-    checkDate: isDate(r.checkDate) ? r.checkDate : '',
+    checks: cleanChecks(r),
     snapshot: cleanSnapshot(r.snapshot),
-    review: String(r.review || ''),
     applied: r.applied === true,
     sharesDelta: num(r.sharesDelta),
     cashDelta: num(r.cashDelta),
@@ -478,6 +519,21 @@ function addMonths(date, m) {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 864e5);
+function addDays(date, n) {
+  const [y, mo, d] = date.split('-').map(Number), dt = new Date(y, mo - 1, d + n);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+// 점검 시점 빠른 선택
+const CHECK_PRESETS = { '1w': d => addDays(d, 7), '1m': d => addMonths(d, 1), '3m': d => addMonths(d, 3), '6m': d => addMonths(d, 6), '1y': d => addMonths(d, 12) };
+// 기록일 기준으로 "1주 뒤", "3개월 뒤" 같은 이름을 붙인다
+function checkLabel(base, date) {
+  const days = daysBetween(base, date);
+  if (days === 7) return '1주 뒤';
+  if (days === 14) return '2주 뒤';
+  for (let m = 1; m <= 60; m++) if (addMonths(base, m) === date) return m % 12 === 0 ? `${m / 12}년 뒤` : `${m}개월 뒤`;
+  return days >= 0 ? `${days}일 뒤` : `${-days}일 전`;
+}
 
 /* ---------- 가격 이력 ---------- */
 // 그 날짜 당일, 없으면 바로 앞 날짜의 가격. 이력이 그 날짜보다 모두 뒤면 null
@@ -593,7 +649,7 @@ function renderRecords() {
       <td class="${c ? goodCls(r, c.diff) : ''}"><b>${c ? signed(c.diff) : '현재가 없음'}</b>${c && isWhatif(r) && c.diff ? `<small class="sub">${c.diff > 0 ? '놓친 기회' : '안 하길 잘함'}</small>` : ''}</td>
       <td class="${c ? goodCls(r, c.pct) : ''}">${c && c.pct != null ? signed(c.pct, 2) + '%' : '–'}</td>
       ${taxCells(r, c, taxes.get(r.id))}
-      <td class="memo">${esc(r.memo)}${r.checkDate ? `<small class="sub">점검 ${esc(r.checkDate)}</small>` : ''}${r.applied ? '<small class="sub">보유 반영됨</small>' : ''}</td>
+      <td class="memo">${esc(r.memo)}${r.checks.length ? `<small class="sub">점검 ${r.checks.length}회${(n => n ? ` · 다음 ${esc(n.date)}` : '')(r.checks.find(p => !p.result && p.date > asOfDate()))}</small>` : ''}${r.applied ? '<small class="sub">보유 반영됨</small>' : ''}</td>
       <td><button class="small ghost" data-redit="${r.id}">수정</button>
       <button class="small danger" data-rdel="${r.id}">삭제</button></td></tr>`;
   }).join('') : `<tr><td colspan="14" class="l empty">아직 기록이 없습니다.</td></tr>`;
@@ -645,55 +701,83 @@ function renderAccount() {
 }
 
 /* ---------- 미래 점검 ---------- */
+// 지금 가격으로 본 그 결정의 성적
+function liveResult(r, taxes) {
+  const c = calc(r);
+  if (!c) return null;
+  const v = accountValue(), P = state.principal, wf = isWhatif(r), sell = r.side === 'sell';
+  const diff = afterTaxDiff(r, c, (taxes || cgtByRecord()).get(r.id));
+  // 실제 결정: 그 결정만 없었다면 = 지금 − 차이 / 가정 결정: 그렇게 했다면 = 지금 + 차이
+  const alt = wf ? v + diff : v - diff;
+  const gap = P > 0 ? diff / P * 100 : null;
+  const gapTxt = gap != null ? `${signed(gap, 2)}%p` : signed(diff);
+  const verdict = Math.abs(diff) < Math.max(1, (P || v) * 0.0005) ? '거의 차이가 없었어요'
+    : wf ? (diff > 0 ? `${sell ? '팔았더라면' : '샀더라면'} 더 좋았어요 (${gapTxt} 놓침)` : `${sell ? '안 팔길' : '안 사길'} 잘했어요 (${gapTxt.replace('-', '')} 아낌)`)
+    : diff > 0 ? `잘한 결정이었어요 (${gapTxt})` : `안 하는 게 나았어요 (${gapTxt})`;
+  return { c, v, diff, alt, gap, verdict, retNow: accountReturn(v), retAlt: accountReturn(alt),
+    altLabel: wf ? (sell ? '팔았더라면' : '샀더라면') : (sell ? '안 팔았다면' : '안 샀다면') };
+}
+
+// 점검 시점 상태: done(결과 기록됨) / due(날짜 지났는데 미기록) / future
+const pointState = (p, today) => p.result ? 'done' : p.date <= today ? 'due' : 'future';
+
 function renderCheck() {
   const today = asOfDate(), taxes = cgtByRecord();
-  const list = state.records.filter(r => r.checkDate)
-    .map(r => ({ r, left: daysBetween(today, r.checkDate) }))
-    // 점검할 때가 된 것 → 가까운 순, 회고까지 쓴 것은 뒤로
-    .sort((a, b) => (!!a.r.review - !!b.r.review) || ((a.left > 0) - (b.left > 0)) || (a.left - b.left));
-  const due = list.filter(x => x.left <= 0 && !x.r.review).length;
-  $('dueBanner').hidden = !due;
-  if (due) $('dueBanner').innerHTML = `📅 점검할 결정이 <b>${due}건</b> 있어요. 보유 종목 가격을 새로 넣고 결과를 확인해 보세요 →`;
+  const list = state.records.filter(r => r.checks.length).map(r => {
+    const st = r.checks.map(p => pointState(p, today));
+    const due = r.checks.filter((p, i) => st[i] === 'due');
+    const next = r.checks.find((p, i) => st[i] === 'future');
+    return { r, st, due, next, rank: due.length ? 0 : next ? 1 : 2, key: due.length ? due[0].date : next ? next.date : r.date };
+  }).sort((a, b) => a.rank - b.rank || a.key.localeCompare(b.key));
+  const dueCount = list.reduce((a, x) => a + x.due.length, 0);
+  $('dueBanner').hidden = !dueCount;
+  if (dueCount) $('dueBanner').innerHTML = `📅 점검할 시점이 <b>${dueCount}개</b> 있어요. 보유 종목 가격을 새로 넣고 결과를 기록해 보세요 →`;
   if (!list.length) {
-    $('checkList').innerHTML = `<div class="empty">아직 점검할 결정이 없습니다. 매매 기록을 추가할 때 "나중에 점검할 날"을 정해 두세요.</div>`;
+    $('checkList').innerHTML = `<div class="empty">아직 점검할 결정이 없습니다. 매매 기록을 추가할 때 "나중에 점검할 날"을 골라 두세요.</div>`;
     return;
   }
-  const v = accountValue(), P = state.principal;
-  $('checkList').innerHTML = list.map(({ r, left }) => {
-    const c = calc(r), h = state.holdings[r.ticker];
-    const what = `${esc(r.date)} · ${esc(r.ticker)} ${r.mode === 'amt' ? `${fmt(r.amount, 0)}원어치` : `${fmt(c ? c.q : r.amount, 4)}주`} ${actionName(r)} @ ${fmt(r.price)}`
+  const P = state.principal;
+  $('checkList').innerHTML = list.map(({ r, st, due, next }) => {
+    const live = liveResult(r, taxes), h = state.holdings[r.ticker];
+    const what = `${esc(r.date)} · ${esc(r.ticker)} ${r.mode === 'amt' ? `${fmt(r.amount, 0)}원어치` : `${fmt(live ? live.c.q : r.amount, 4)}주`} ${actionName(r)} @ ${fmt(r.price)}`
       + (isWhatif(r) ? '<span class="whatif-tag">가정</span>' : '');
-    const tag = left > 0 ? `<span class="tag">점검일 ${esc(r.checkDate)} · D-${left}</span>`
-      : r.review ? `<span class="tag">회고 완료</span>` : `<span class="tag due">점검할 때예요 (${esc(r.checkDate)})</span>`;
+    const tag = due.length ? `<span class="tag due">점검할 때예요 (${due.length})</span>`
+      : next ? `<span class="tag">다음 점검 ${esc(checkLabel(r.date, next.date))} · D-${daysBetween(today, next.date)}</span>`
+      : `<span class="tag">모든 시점 점검 완료</span>`;
     let body;
-    if (!c) body = `<div class="empty">${esc(r.ticker)}의 현재가가 없어 계산할 수 없습니다.</div>`;
+    if (!live) body = `<div class="empty">${esc(r.ticker)}의 현재가가 없어 계산할 수 없습니다.</div>`;
     else {
-      const diff = afterTaxDiff(r, c, taxes.get(r.id));
-      // 실제 결정: 그 결정만 없었다면 = 지금 − 차이 / 가정 결정: 그렇게 했다면 = 지금 + 차이
-      const wf = isWhatif(r);
-      const without = wf ? v + diff : v - diff;
-      const retNow = accountReturn(v), retWithout = accountReturn(without);
       const snap = r.snapshot, retThen = snap && snap.principal > 0 ? (snap.value / snap.principal - 1) * 100 : null;
       const priceThen = snap && snap.prices[r.ticker] != null ? snap.prices[r.ticker] : r.price;
       const move = priceThen > 0 ? (h.price / priceThen - 1) * 100 : null;
-      const gapTxt = P > 0 ? `${signed(diff / P * 100, 2)}%p` : signed(diff);
-      const sell = r.side === 'sell';
-      const verdict = Math.abs(diff) < Math.max(1, (P || v) * 0.0005) ? '거의 차이가 없었어요'
-        : wf ? (diff > 0 ? `${sell ? '팔았더라면' : '샀더라면'} 더 좋았어요 (${gapTxt} 놓침)` : `${sell ? '안 팔길' : '안 사길'} 잘했어요 (${gapTxt.replace('-', '')} 아낌)`)
-        : diff > 0 ? `잘한 결정이었어요 (${gapTxt})` : `안 하는 게 나았어요 (${gapTxt})`;
-      const altLabel = wf ? (sell ? '팔았더라면' : '샀더라면') : (sell ? '안 팔았다면' : '안 샀다면');
-      body = (P > 0 ? bars(retNow, retWithout, altLabel) : `<div class="cmeta">투자 원금을 넣으면 계좌 수익률로 비교해 드려요.</div>`) +
-        `<div class="verdict ${goodCls(r, diff)}">${verdict}</div>
-        <div class="cmeta">실제 계좌 ${fmt(v, 0)}원 · ${altLabel} ${fmt(without, 0)}원 · 차이 ${signed(diff)}원
+      body = `<div class="live-label">지금 기준 (${esc(today)})</div>`
+        + (P > 0 ? bars(live.retNow, live.retAlt, live.altLabel) : `<div class="cmeta">투자 원금을 넣으면 계좌 수익률로 비교해 드려요.</div>`)
+        + `<div class="verdict ${goodCls(r, live.diff)}">${live.verdict}</div>
+        <div class="cmeta">실제 계좌 ${fmt(live.v, 0)}원 · ${live.altLabel} ${fmt(live.alt, 0)}원 · 차이 ${signed(live.diff)}원
           ${retThen != null ? ` · 결정 당시 계좌 수익률 ${signed(retThen, 2)}%` : ''}
-          ${move != null ? ` · ${esc(r.ticker)} ${fmt(priceThen)} → ${fmt(h.price)} (${signed(move, 1)}%)` : ''}
-          ${left > 0 ? ' · 아직 점검일 전이라 중간 성적입니다' : ''}</div>`;
+          ${move != null ? ` · ${esc(r.ticker)} ${fmt(priceThen)} → ${fmt(h.price)} (${signed(move, 1)}%)` : ''}</div>`;
     }
-    return `<div class="ccard ${left <= 0 && !r.review ? 'due' : ''} ${r.review ? 'done' : ''}">
+    const rows = r.checks.map((p, i) => {
+      const key = `${r.id}|${p.date}`, s = st[i];
+      let right;
+      if (s === 'done') {
+        const res = p.result;
+        right = `<span class="res"><b class="${goodCls(r, res.diff)}">${res.gap != null ? signed(res.gap, 2) + '%p' : signed(res.diff) + '원'}</b> ${esc(res.verdict)}</span>
+          <small class="sub">${esc(res.at)}에 기록 · ${esc(r.ticker)} ${fmt(res.price)}${res.retNow != null && res.retAlt != null ? ` · 계좌 ${signed(res.retNow, 2)}% vs ${signed(res.retAlt, 2)}%` : ''}
+          <button type="button" class="linkbtn" data-rec="${key}">지금 값으로 다시 기록</button></small>`;
+      } else if (s === 'due') {
+        right = live ? `<button type="button" class="small" data-rec="${key}">지금 결과 기록하기</button>
+          <small class="sub">보유 종목 가격을 먼저 새로 넣은 뒤 누르세요</small>` : '<span class="future">현재가가 필요해요</span>';
+      } else right = `<span class="future">D-${daysBetween(today, p.date)} · 그날 가격을 넣고 기록하면 돼요</span>`;
+      const reviewBox = s === 'future' ? '' : `<input data-creview="${key}" value="${esc(p.review)}" placeholder="이 시점 회고 (선택)">`;
+      return `<div class="tl-row ${s}"><span class="tl-l">${esc(checkLabel(r.date, p.date))}<small>${esc(p.date)}</small></span>
+        <div class="tl-r">${right}${reviewBox}</div></div>`;
+    }).join('');
+    return `<div class="ccard ${due.length ? 'due' : ''} ${!due.length && !next ? 'done' : ''}">
       <div class="chead"><span class="t">${what}</span>${tag}</div>
       ${r.memo ? `<div class="why">그때 이유: “${esc(r.memo)}”</div>` : ''}
       ${body}
-      <textarea data-review="${r.id}" placeholder="돌아보니 어땠나요? (회고를 쓰면 점검 완료로 표시돼요)">${esc(r.review)}</textarea>
+      <div class="tl">${rows}</div>
     </div>`;
   }).join('');
 }
@@ -839,14 +923,38 @@ function autofillThenPrice() {
   }
   $('rPriceHint').textContent = p ? `그때 가격 ${fmt(p.price)}${p.date !== $('rDate').value ? ` (${p.date})` : ''}` : '';
 }
-// 점검일 빠른 선택: 기록 날짜 기준 n개월 뒤. 날짜를 바꾸면 같이 따라간다
-let checkMonths = 3;
-function syncCheckDate() { $('rCheck').value = checkMonths > 0 && $('rDate').value ? addMonths($('rDate').value, checkMonths) : (checkMonths === 0 ? '' : $('rCheck').value); }
+// 점검 시점 고르기: 빠른 선택(기록 날짜 기준, 날짜를 바꾸면 따라감) + 직접 고른 날짜. 여러 개 가능
+const DEFAULT_PRESETS = ['3m'];
+let presetSel = new Set(DEFAULT_PRESETS), customDates = new Set();
+function formCheckDates() {
+  const base = $('rDate').value, out = new Set(customDates);
+  if (base) for (const k of presetSel) out.add(CHECK_PRESETS[k](base));
+  return [...out].sort();
+}
+function syncCheckDate() {
+  for (const b of $('rQuick').querySelectorAll('[data-preset]')) if (CHECK_PRESETS[b.dataset.preset]) b.setAttribute('aria-pressed', presetSel.has(b.dataset.preset));
+  const base = $('rDate').value, dates = formCheckDates();
+  $('rChecksView').innerHTML = dates.length ? dates.map(d => `<span class="chip">${esc(base ? checkLabel(base, d) : '')} · ${esc(d)}
+    <button type="button" aria-label="${esc(d)} 점검 빼기" data-cdel="${esc(d)}">×</button></span>`).join('')
+    : '<span class="spark-empty">점검하지 않음</span>';
+}
 $('rQuick').addEventListener('click', e => {
-  const m = e.target.dataset.months; if (m == null) return;
-  checkMonths = Number(m); syncCheckDate();
+  const k = e.target.dataset.preset; if (!k) return;
+  if (k === 'all') presetSel = new Set(Object.keys(CHECK_PRESETS));
+  else if (k === 'none') { presetSel.clear(); customDates.clear(); }
+  else presetSel.has(k) ? presetSel.delete(k) : presetSel.add(k);
+  syncCheckDate();
 });
-$('rCheck').addEventListener('input', () => { checkMonths = -1; });   // 직접 고르면 고정
+$('rCheckAdd').addEventListener('click', () => {
+  const d = $('rCheck').value; if (!isDate(d)) return;
+  customDates.add(d); $('rCheck').value = ''; syncCheckDate();
+});
+$('rChecksView').addEventListener('click', e => {
+  const d = e.target.dataset.cdel; if (!d) return;
+  const base = $('rDate').value;
+  for (const k of [...presetSel]) if (base && CHECK_PRESETS[k](base) === d) presetSel.delete(k);
+  customDates.delete(d); syncCheckDate();
+});
 $('rDate').addEventListener('change', syncCheckDate);
 $('rDate').addEventListener('change', autofillThenPrice);
 $('rTicker').addEventListener('change', autofillThenPrice);
@@ -858,7 +966,6 @@ function readRecordForm() {
     amount: num($('rAmount').value), price: num($('rPrice').value),
     rebuy: $('rSide').value === 'sell' && $('rRebuy').value !== '' ? num($('rRebuy').value) : null,
     memo: $('rMemo').value.trim(),
-    checkDate: $('rCheck').value,
     kind: formKind(),
   };
 }
@@ -878,7 +985,7 @@ function resetRecordForm() {
   renderHoldings();            // 수정 때 임시로 넣은 종목 선택지 정리
   if ([...$('rTicker').options].some(o => o.value === keepTicker)) $('rTicker').value = keepTicker;
   setEditing(null); priceAuto = false; autofillThenPrice(); syncFormHints();
-  checkMonths = 3; syncCheckDate(); $('rApply').checked = true;
+  presetSel = new Set(DEFAULT_PRESETS); customDates = new Set(); syncCheckDate(); $('rApply').checked = true;
 }
 
 function fillRecordForm(r) {
@@ -887,7 +994,13 @@ function fillRecordForm(r) {
   if (![...sel.options].some(o => o.value === r.ticker)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(r.ticker)}">${esc(r.ticker)} (보유 목록에 없음)</option>`);
   $('rDate').value = r.date; sel.value = r.ticker; $('rSide').value = r.side; $('rMode').value = r.mode;
   $('rAmount').value = r.amount; $('rPrice').value = r.price; $('rRebuy').value = r.rebuy ?? ''; $('rMemo').value = r.memo;
-  $('rCheck').value = r.checkDate; checkMonths = -1; $('rApply').checked = r.applied;
+  // 저장된 시점을 빠른 선택에 맞는 것과 직접 고른 것으로 나눠 다시 표시
+  presetSel = new Set(); customDates = new Set();
+  for (const p of r.checks) {
+    const k = Object.keys(CHECK_PRESETS).find(k => CHECK_PRESETS[k](r.date) === p.date);
+    k ? presetSel.add(k) : customDates.add(p.date);
+  }
+  syncCheckDate(); $('rApply').checked = r.applied;
   document.querySelector(`input[name="rKind"][value="${r.kind}"]`).checked = true; syncNewTicker();
   priceAuto = false; autofillThenPrice(); syncFormHints();
 }
@@ -910,7 +1023,7 @@ $('rForm').addEventListener('submit', e => {
     renderHoldings(); $('rTicker').value = name;
   }
   if (!$('rTicker').value) { $('rMsg').textContent = '먼저 보유 종목을 추가해 주세요.'; return; }
-  const data = readRecordForm(), apply = $('rApply').checked && data.kind === 'real';
+  const data = readRecordForm(), apply = $('rApply').checked && data.kind === 'real', dates = formCheckDates();
   const i = editingId ? state.records.findIndex(r => r.id === editingId) : -1;
   let r, note = '';
   if (i >= 0) {
@@ -918,9 +1031,11 @@ $('rForm').addEventListener('submit', e => {
     revertFromHoldings(r);                       // 예전 반영분을 되돌린 뒤 새 값으로 다시 반영
     Object.assign(r, data);
   } else {
-    r = { id: newId(), ...data, snapshot: takeSnapshot(), review: '', applied: false, sharesDelta: 0, cashDelta: 0 };
+    r = { id: newId(), ...data, checks: [], snapshot: takeSnapshot(), applied: false, sharesDelta: 0, cashDelta: 0 };
     state.records.push(r);
   }
+  // 이미 기록한 결과·회고는 같은 날짜면 그대로 둔다
+  r.checks = dates.map(d => r.checks.find(p => p.date === d) || { date: d, result: null, review: '' });
   if (apply && state.holdings[r.ticker]) {
     // 보유 %는 반영 뒤 보유수량이 바뀌므로, 지금 수량으로 고정해 둔다
     if (r.mode === 'pct') { r.amount = +qtyOf(r).toFixed(6); r.mode = 'qty'; note = ` 보유 %는 ${fmt(r.amount, 4)}주로 바꿔 저장했어요.`; }
@@ -930,14 +1045,26 @@ $('rForm').addEventListener('submit', e => {
   $('rMsg').textContent = (i >= 0 ? '기록을 수정했습니다.' : '기록을 추가했습니다.')
     + (created ? ` ${created}을(를) 관심 종목으로 추가했어요.` : '')
     + (r.applied ? ' 보유 수량·현금에도 반영했어요.' : '') + note
-    + (r.checkDate ? ` ${r.checkDate}에 미래 점검에서 확인할 수 있어요.` : '');
+    + (r.checks.length ? ` 점검 ${r.checks.length}번(${r.checks.map(p => checkLabel(r.date, p.date)).join('·')})을 미래 점검에서 확인할 수 있어요.` : '');
 });
 
+const findPoint = key => {
+  const cut = key.lastIndexOf('|'), r = state.records.find(x => x.id === key.slice(0, cut));
+  return r ? { r, p: r.checks.find(p => p.date === key.slice(cut + 1)) } : {};
+};
 $('checkList').addEventListener('input', e => {
-  const id = e.target.dataset.review; if (!id) return;
-  const r = state.records.find(x => x.id === id); if (r) { r.review = e.target.value; save(); }
+  const key = e.target.dataset.creview; if (!key) return;
+  const { p } = findPoint(key); if (p) { p.review = e.target.value; save(); }
 });
-$('checkList').addEventListener('change', e => { if (e.target.dataset.review) { renderCheck(); } });   // 다 쓰고 나면 정렬·표시 갱신
+// 그 시점의 성적을 지금 가격으로 고정해 둔다 (나중에 가격이 바뀌어도 남음)
+$('checkList').addEventListener('click', e => {
+  const key = e.target.dataset.rec; if (!key) return;
+  const { r, p } = findPoint(key); if (!p) return;
+  const live = liveResult(r); if (!live) return;
+  p.result = { at: asOfDate(), diff: live.diff, gap: live.gap, retNow: live.retNow, retAlt: live.retAlt,
+    price: state.holdings[r.ticker].price, verdict: live.verdict };
+  save(); renderCheck(); renderRecords();
+});
 
 $('rCancel').addEventListener('click', () => { resetRecordForm(); $('rMsg').textContent = '수정을 취소했습니다.'; });
 
@@ -988,6 +1115,9 @@ function demoState() {
   const hist = pts => pts.map(([n, price]) => ({ date: m(n), price }));
   const f = 0.0025;
   const nvdaCash = 20 * 250000 * (1 - f), pltrCost = 20 * 170000 * (1 + f);
+  // 점검 시점: 결과를 넣으면 이미 기록한 시점
+  const ck = (date, diff, price, verdict, review = '') => ({ date, review,
+    result: diff == null ? null : { at: date, diff, gap: diff / 1e6, retNow: null, retAlt: null, price, verdict } });
   const snap = (n, value, cash, prices) => ({ takenAt: m(n), principal: 100000000, cash, value, prices, shares: {} });
   return {
     rate: 3, fee: 0.25, tax: 0, cgt: false, asOf: '', principal: 100000000, cash: nvdaCash - pltrCost,
@@ -1000,19 +1130,25 @@ function demoState() {
     },
     records: [
       { id: 'demo1', kind: 'real', date: m(-3), ticker: 'NVDA', side: 'sell', mode: 'qty', amount: 20, price: 250000, rebuy: null,
-        memo: '너무 올라서 일부 차익 실현', checkDate: T, review: '',
+        memo: '너무 올라서 일부 차익 실현',
+        checks: [ck(addDays(m(-3), 7), 87500, 245000, '잘한 결정이었어요 (+0.09%p)', '일주일은 내려서 잘 판 줄 알았다'),
+          ck(m(-2), -312500, 265000, '안 하는 게 나았어요 (-0.31%p)', ''), ck(T), ck(m(3)), ck(m(9))],
         applied: true, sharesDelta: -20, cashDelta: nvdaCash, snapshot: snap(-3, 100000000, 0, { NVDA: 250000 }) },
       { id: 'demo2', kind: 'real', date: m(-4), ticker: 'PLTR', side: 'buy', mode: 'qty', amount: 20, price: 170000, rebuy: null,
-        memo: '실적 발표 전에 조금 더 담음', checkDate: m(-1), review: '생각보다 흔들림이 컸다. 그래도 계획대로 들고 간다.',
+        memo: '실적 발표 전에 조금 더 담음',
+        checks: [ck(m(-3), 591500, 200000, '잘한 결정이었어요 (+0.59%p)', '발표 후 바로 올랐다'),
+          ck(m(-1), 91500, 175000, '잘한 결정이었어요 (+0.09%p)', '생각보다 흔들림이 컸다. 그래도 계획대로 들고 간다.'), ck(m(2))],
         applied: true, sharesDelta: 20, cashDelta: -pltrCost, snapshot: snap(-4, 98500000, nvdaCash, { PLTR: 170000 }) },
       { id: 'demo3', kind: 'whatif', date: m(-3), ticker: 'MU', side: 'buy', mode: 'amt', amount: 10000000, price: 125000, rebuy: null,
-        memo: '더 살까 하다가 비중이 커질까 봐 참음', checkDate: T, review: '',
+        memo: '더 살까 하다가 비중이 커질까 봐 참음',
+        checks: [ck(m(-2), 375000, 130000, '샀더라면 더 좋았어요 (+0.38%p 놓침)', ''), ck(T), ck(m(3))],
         applied: false, sharesDelta: 0, cashDelta: 0, snapshot: snap(-3, 100000000, 0, { MU: 125000 }) },
       { id: 'demo4', kind: 'whatif', date: m(-6), ticker: 'TSLA', side: 'buy', mode: 'amt', amount: 10000000, price: 300000, rebuy: null,
-        memo: '살까 하다가 비싸 보여서 안 샀음', checkDate: '', review: '',
+        memo: '살까 하다가 비싸 보여서 안 샀음', checks: [],
         applied: false, sharesDelta: 0, cashDelta: 0, snapshot: null },
       { id: 'demo5', kind: 'whatif', date: m(-1), ticker: 'SNDK', side: 'sell', mode: 'qty', amount: 50, price: 95000, rebuy: null,
-        memo: '떨어질 때 팔까 고민했지만 버팀', checkDate: m(2), review: '',
+        memo: '떨어질 때 팔까 고민했지만 버팀',
+        checks: [ck(addDays(m(-1), 7), -161875, 98000, '안 팔길 잘했어요 (0.16%p 아낌)', ''), ck(T), ck(m(2))],
         applied: false, sharesDelta: 0, cashDelta: 0, snapshot: snap(-1, 103000000, 0, { SNDK: 95000 }) },
     ],
   };
