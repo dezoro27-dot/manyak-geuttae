@@ -48,6 +48,13 @@
   .chip button { border: 0; background: none; color: var(--sub); padding: 0 6px; font-size: 14px; line-height: 1; }
   small.auto { color: var(--accent); font-size: 11px; }
   .then small { color: var(--sub); font-size: 11px; }
+  .tax-col { display: none; }
+  body.cgt-on .tax-col { display: table-cell; }
+  .taxbox { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
+  label.check { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; color: var(--ink); }
+  label.check input { width: 18px; height: 18px; }
+  .ref { font-size: 11px; color: #8a5a00; background: #fff3d6; border-radius: 999px; padding: 1px 8px; }
+  td small.sub { display: block; color: var(--sub); font-size: 11px; font-weight: 400; }
   tr.best td { background: var(--soft); font-weight: 700; }
   .badge { display: inline-block; font-size: 11px; background: var(--accent); color: #fff; border-radius: 999px; padding: 1px 7px; margin-left: 6px; font-weight: 600; }
   section.editing { border-color: var(--accent); box-shadow: 0 0 0 2px var(--soft); }
@@ -63,10 +70,16 @@
     <h2>설정</h2>
     <div class="row">
       <label>연 현금 수익률(%)<input id="rate" type="number" step="0.1"></label>
-      <label>수수료·세금(%)<input id="fee" type="number" step="0.01"></label>
+      <label>수수료(%)<input id="fee" type="number" step="0.01"></label>
+      <label>세금(%)<input id="tax" type="number" step="0.01"></label>
       <label>기준일 (비우면 오늘)<input id="asOf" type="date"></label>
     </div>
-    <p class="hint">매도 후 재매수하지 않은 돈은 연 현금 수익률로 불어났다고 보고 계산합니다.</p>
+    <p class="hint">매도 후 재매수하지 않은 돈은 연 현금 수익률로 불어났다고 보고 계산합니다.
+      수수료와 세금(거래세 등)은 합쳐서 매매할 때마다 적용됩니다.</p>
+    <div class="taxbox">
+      <label class="check"><input type="checkbox" id="cgt"> 해외주식 양도소득세 반영 <span class="ref">참고용 계산</span></label>
+      <p class="hint" id="cgtNote"></p>
+    </div>
   </section>
 
   <section id="holdings">
@@ -76,6 +89,7 @@
       <label>보유수량<input id="hShares" type="number" step="any" min="0" required></label>
       <label>가격<input id="hPrice" type="number" step="any" min="0" required></label>
       <label>가격 날짜<input id="hDate" type="date" required></label>
+      <label>평균단가 (양도세용, 선택)<input id="hCost" type="number" step="any" min="0"></label>
       <button type="submit">저장</button>
     </form>
     <p class="hint">같은 종목명으로 다시 저장하면 수량·가격이 바뀌고, 가격은 날짜와 함께 이력에 쌓입니다.
@@ -83,7 +97,7 @@
     <div class="msg" id="hMsg"></div>
     <div class="table-wrap" style="margin-top:6px">
       <table>
-        <thead><tr><th class="l">종목</th><th>보유수량</th><th>현재가</th><th>평가액</th><th class="l">가격 추이</th><th></th></tr></thead>
+        <thead><tr><th class="l">종목</th><th>보유수량</th><th>현재가</th><th>평가액</th><th>평균단가</th><th class="l">가격 추이</th><th></th></tr></thead>
         <tbody id="hBody"></tbody>
       </table>
     </div>
@@ -117,7 +131,8 @@
       <table>
         <thead><tr>
           <th class="l">날짜</th><th class="l">종목</th><th class="l">구분</th><th>수량</th><th>체결가</th>
-          <th>그때 가격</th><th>현재가</th><th>기간(년)</th><th>차이</th><th>보유 대비</th><th class="l">메모</th><th></th>
+          <th>그때 가격</th><th>현재가</th><th>기간(년)</th><th>차이</th><th>보유 대비</th>
+          <th class="tax-col">양도세 <small>(참고)</small></th><th class="tax-col">세후 차이</th><th class="l">메모</th><th></th>
         </tr></thead>
         <tbody id="rBody"></tbody>
       </table>
@@ -136,11 +151,12 @@
     </div>
     <div class="table-wrap" style="margin-top:12px">
       <table>
-        <thead><tr><th class="l">보유 비율</th><th>매도 수량</th><th>지금 현금 가치</th><th>계속 보유했다면</th><th>차이</th><th>보유 대비</th></tr></thead>
+        <thead><tr><th class="l">보유 비율</th><th>매도 수량</th><th>지금 현금 가치</th><th>계속 보유했다면</th><th>차이</th><th>보유 대비</th>
+          <th class="tax-col">양도세 <small>(참고)</small></th><th class="tax-col">세후 차이</th></tr></thead>
         <tbody id="sBody"></tbody>
       </table>
     </div>
-    <p class="hint" id="sNote">기준일·현재가·설정의 수익률과 수수료로 계산합니다. 계산식이 수량에 비례해서, 가장 나은 비율은 늘 10%나 100% 쪽에 나옵니다.</p>
+    <p class="hint" id="sNote"></p>
   </section>
 
   <section id="backup">
@@ -160,7 +176,11 @@
 
 <script>
 const KEY = 'counterfactual-v1';
-const SCHEMA = 2;   // 2: holdings[종목].history 추가
+const SCHEMA = 3;   // 2: holdings[종목].history 추가 / 3: tax·cgt, holdings[종목].avgCost 추가
+
+// 해외주식 양도소득세 (참고용 계산) — 바뀌면 여기만 고치면 된다
+const CGT_RATE = 0.22;            // 세율 22% (지방소득세 포함)
+const CGT_DEDUCTION = 2500000;    // 연간 기본공제 250만 원
 
 function localToday() {
   const d = new Date();
@@ -175,14 +195,17 @@ const cls = n => n > 0 ? 'good' : n < 0 ? 'bad' : '';
 const $ = id => document.getElementById(id);
 
 /* ---------- 저장·마이그레이션 ---------- */
-function defaults() { return { schema: SCHEMA, rate: 3, fee: 0.25, asOf: '', holdings: {}, records: [] }; }
+function defaults() { return { schema: SCHEMA, rate: 3, fee: 0.25, tax: 0, cgt: false, asOf: '', holdings: {}, records: [] }; }
 
 // 어떤 모양의 옛 데이터가 와도 현재 구조로 맞춰 준다 (복원에도 같이 씀)
 function migrate(raw) {
   const s = defaults();
   if (!raw || typeof raw !== 'object') return s;
   s.rate = num(raw.rate, s.rate);
+  // 옛 fee는 "수수료·세금"을 합친 값이었다. 그대로 fee에 두고 tax는 0으로 시작하면 결과가 같다
   s.fee = num(raw.fee, s.fee);
+  s.tax = num(raw.tax, 0);
+  s.cgt = raw.cgt === true;
   s.asOf = typeof raw.asOf === 'string' ? raw.asOf : '';
   const hs = raw.holdings && typeof raw.holdings === 'object' ? raw.holdings : {};
   for (const [name, h] of Object.entries(hs)) {
@@ -193,7 +216,8 @@ function migrate(raw) {
       if (p && /^\d{4}-\d{2}-\d{2}$/.test(p.date) && num(p.price, NaN) >= 0) byDate[p.date] = num(p.price);
     }
     const history = Object.keys(byDate).sort().map(date => ({ date, price: byDate[date] }));
-    s.holdings[name] = { shares: num(h.shares), price: num(h.price), history };
+    const avgCost = h.avgCost === '' || h.avgCost == null ? null : num(h.avgCost, null);
+    s.holdings[name] = { shares: num(h.shares), price: num(h.price), history, avgCost };
   }
   const rs = Array.isArray(raw.records) ? raw.records : [];
   s.records = rs.filter(r => r && typeof r === 'object').map(r => ({
@@ -221,7 +245,7 @@ let state = load();
 /* ---------- 계산 (로직 고정) ---------- */
 const asOfDate = () => state.asOf || localToday();
 const years = (from, to) => (new Date(to) - new Date(from)) / (365.25 * 864e5);
-const feeRate = () => state.fee / 100;
+const feeRate = () => (state.fee + state.tax) / 100;   // calc()의 "수수료·세금" 자리
 
 function qtyOf(r) {
   if (r.mode !== 'pct') return r.amount;
@@ -244,6 +268,43 @@ function calc(r) {
   }
   const base = h.shares * P;
   return { t, q, diff, pct: base > 0 ? diff / base * 100 : null };
+}
+
+/* ---------- 양도소득세 (참고용, calc()는 그대로 두고 그 위에 덧붙임) ---------- */
+// 매도 차익 = 순대금 − 수량 × 평균단가. 평균단가가 없으면 null
+function sellGain(ticker, q, price) {
+  const h = state.holdings[ticker];
+  if (!h || h.avgCost == null) return null;
+  return q * price * (1 - feeRate()) - q * h.avgCost;
+}
+const cgtOn = gainYear => Math.max(0, gainYear - CGT_DEDUCTION) * CGT_RATE;
+
+// 기록 id → { gain, tax } 또는 { missing: true }. 해마다 차익·차손을 합쳐 공제 후 과세하고,
+// 그 해 세금은 이익 난 매도 기록들에 이익 크기 비율로 나눈다
+function cgtByRecord() {
+  const out = new Map();
+  if (!state.cgt) return out;
+  const years = {};
+  for (const r of state.records) {
+    if (r.side !== 'sell') continue;
+    const g = sellGain(r.ticker, qtyOf(r), r.price);
+    if (g == null) { out.set(r.id, { missing: true }); continue; }
+    (years[r.date.slice(0, 4)] ||= []).push({ r, g });
+  }
+  for (const list of Object.values(years)) {
+    const tax = cgtOn(list.reduce((a, x) => a + x.g, 0));
+    const pos = list.reduce((a, x) => a + Math.max(0, x.g), 0);
+    for (const { r, g } of list) out.set(r.id, { gain: g, tax: pos > 0 ? tax * Math.max(0, g) / pos : 0 });
+  }
+  return out;
+}
+
+// 세후 차이: 낸 세금만큼 매도 대금이 줄었다고 보고, 그 돈이 불어났을 몫까지 뺀다
+function afterTaxDiff(r, c, taxInfo) {
+  if (r.side !== 'sell' || !taxInfo || taxInfo.missing) return c.diff;
+  const h = state.holdings[r.ticker];
+  const growth = r.rebuy > 0 ? h.price / r.rebuy : Math.pow(1 + state.rate / 100, c.t);
+  return c.diff - taxInfo.tax * growth;
 }
 
 /* ---------- 가격 이력 ---------- */
@@ -293,7 +354,19 @@ const openHistory = new Set();   // 이력 펼친 종목
 
 /* ---------- 화면 ---------- */
 function renderSettings() {
-  $('rate').value = state.rate; $('fee').value = state.fee; $('asOf').value = state.asOf;
+  $('rate').value = state.rate; $('fee').value = state.fee; $('tax').value = state.tax; $('asOf').value = state.asOf;
+  $('cgt').checked = state.cgt;
+  syncTaxUI();
+}
+
+function syncTaxUI() {
+  document.body.classList.toggle('cgt-on', state.cgt);
+  $('cgtNote').textContent = state.cgt
+    ? `참고용 계산입니다. 매도 차익(순대금 − 수량 × 평균단가)을 해마다 합쳐 기본공제 ${fmt(CGT_DEDUCTION, 0)}원을 뺀 뒤 ${Math.round(CGT_RATE * 100)}%를 적용합니다. 금액은 원화로 넣어야 공제가 맞게 들어가고, 보유 종목에 평균단가가 있어야 계산됩니다. 실제 신고 금액과 다를 수 있습니다.`
+    : `체크하면 매도 기록에 연간 기본공제 ${fmt(CGT_DEDUCTION, 0)}원을 뺀 수익의 ${Math.round(CGT_RATE * 100)}%를 양도세로 반영해 세후 차이를 함께 보여 줍니다.`;
+  $('sNote').textContent = '기준일·현재가·설정의 수익률과 수수료·세금으로 계산합니다. ' + (state.cgt
+    ? '양도세는 그 해에 이 매도만 있었다고 보고 계산한 참고용 금액이며, 가장 나은 비율은 세후 차이로 고릅니다.'
+    : '계산식이 수량에 비례해서, 가장 나은 비율은 늘 10%나 100% 쪽에 나옵니다.');
 }
 
 function renderHoldings() {
@@ -303,20 +376,20 @@ function renderHoldings() {
     const spark = h.history.length >= 2 ? lineChart(h.history, 110, 30)
       : `<span class="spark-empty">${h.history.length ? '가격 1개' : '이력 없음'}</span>`;
     let row = `<tr><td class="l"><b>${esc(n)}</b></td><td>${fmt(h.shares, 4)}</td><td>${fmt(h.price)}</td>
-      <td>${fmt(h.shares * h.price, 0)}</td>
+      <td>${fmt(h.shares * h.price, 0)}</td><td>${h.avgCost == null ? '–' : fmt(h.avgCost)}</td>
       <td class="l">${spark}</td>
       <td><button class="small ghost" data-hhist="${esc(n)}" aria-expanded="${open}">이력 ${h.history.length}</button>
       <button class="small ghost" data-hedit="${esc(n)}">불러오기</button>
       <button class="small danger" data-hdel="${esc(n)}">삭제</button></td></tr>`;
     if (open) {
-      row += `<tr class="detail"><td colspan="6">
+      row += `<tr class="detail"><td colspan="7">
         ${h.history.length >= 2 ? lineChart(h.history, 600, 150, { labels: true, full: true, cls: 'chart', pad: 16 }) : '<div class="spark-empty">가격을 두 번 이상 저장하면 그래프가 보입니다.</div>'}
         <div class="chips">${h.history.slice().reverse().map(p => `<span class="chip">${esc(p.date)} · ${fmt(p.price)}
           <button title="이 가격 지우기" aria-label="${esc(p.date)} 가격 지우기" data-pdel="${esc(n)}|${esc(p.date)}">×</button></span>`).join('') || '<span class="spark-empty">아직 이력이 없습니다.</span>'}</div>
       </td></tr>`;
     }
     return row;
-  }).join('') : `<tr><td colspan="6" class="l empty">먼저 보유 종목과 현재가를 넣어 주세요.</td></tr>`;
+  }).join('') : `<tr><td colspan="7" class="l empty">먼저 보유 종목과 현재가를 넣어 주세요.</td></tr>`;
   const sel = $('rTicker'), cur = sel.value;
   sel.innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
   if (names.includes(cur)) sel.value = cur;
@@ -324,6 +397,7 @@ function renderHoldings() {
 
 function renderRecords() {
   const rows = [...state.records].sort((a, b) => b.date.localeCompare(a.date));
+  const taxes = cgtByRecord();
   $('rBody').innerHTML = rows.length ? rows.map(r => {
     const c = calc(r), h = state.holdings[r.ticker], then = priceAt(r.ticker, r.date);
     const thenTxt = then ? `${fmt(then.price)}${then.date !== r.date ? ` <small>(${esc(then.date.slice(5))})</small>` : ''}` : '–';
@@ -335,18 +409,34 @@ function renderRecords() {
       <td>${c ? fmt(c.t, 2) : '–'}</td>
       <td class="${c ? cls(c.diff) : ''}"><b>${c ? signed(c.diff) : '현재가 없음'}</b></td>
       <td class="${c ? cls(c.pct) : ''}">${c && c.pct != null ? signed(c.pct, 2) + '%' : '–'}</td>
+      ${taxCells(r, c, taxes.get(r.id))}
       <td class="memo">${esc(r.memo)}</td>
       <td><button class="small ghost" data-redit="${r.id}">수정</button>
       <button class="small danger" data-rdel="${r.id}">삭제</button></td></tr>`;
-  }).join('') : `<tr><td colspan="12" class="l empty">아직 기록이 없습니다.</td></tr>`;
+  }).join('') : `<tr><td colspan="14" class="l empty">아직 기록이 없습니다.</td></tr>`;
+}
+
+function taxCells(r, c, t) {
+  if (!state.cgt) return '<td class="tax-col"></td><td class="tax-col"></td>';
+  if (r.side !== 'sell') return '<td class="tax-col">–</td><td class="tax-col">–</td>';
+  if (!c) return '<td class="tax-col">–</td><td class="tax-col">–</td>';
+  if (!t || t.missing) return '<td class="tax-col"><small class="sub">평균단가 필요</small></td><td class="tax-col">–</td>';
+  const after = afterTaxDiff(r, c, t);
+  return `<td class="tax-col">${fmt(t.tax, 0)}<small class="sub">차익 ${signed(t.gain)}</small></td>
+    <td class="tax-col ${cls(after)}"><b>${signed(after)}</b></td>`;
 }
 
 function renderSummary() {
-  let sell = 0, buy = 0, n = 0, missing = 0;
+  let sell = 0, buy = 0, n = 0, missing = 0, taxSum = 0, after = 0, noCost = 0;
+  const taxes = cgtByRecord();
   for (const r of state.records) {
     const c = calc(r);
     if (!c) { missing++; continue; }
     n++; if (r.side === 'sell') sell += c.diff; else buy += c.diff;
+    const t = taxes.get(r.id);
+    if (t && t.missing) noCost++;
+    if (t && !t.missing) taxSum += t.tax;
+    after += afterTaxDiff(r, c, t);
   }
   const total = sell + buy;
   const value = Object.values(state.holdings).reduce((a, h) => a + h.shares * h.price, 0);
@@ -356,7 +446,9 @@ function renderSummary() {
     k('매도 결정 합계', signed(sell), cls(sell)) +
     k('매수 결정 합계', signed(buy), cls(buy)) +
     k('전체 차이', signed(total), cls(total)) +
-    k('보유 평가액 대비', value > 0 ? signed(total / value * 100, 2) + '%' : '–', cls(total));
+    k('보유 평가액 대비', value > 0 ? signed(total / value * 100, 2) + '%' : '–', cls(total)) +
+    (state.cgt ? k(`양도세 합계 <span class="ref">참고용</span>`, fmt(taxSum, 0) + (noCost ? ` <small style="font-size:12px;color:var(--sub)">(평단 없음 ${noCost})</small>` : '')) +
+      k('세후 전체 차이', signed(after), cls(after)) : '');
 }
 
 /* ---------- 시나리오 비교 ---------- */
@@ -381,18 +473,24 @@ function renderScenario() {
   const h = state.holdings[ticker];
   const msg = !ticker ? '먼저 보유 종목을 추가해 주세요.' : !(h && h.price > 0) ? '이 종목의 현재가를 넣어 주세요.'
     : !date ? '매도일을 골라 주세요.' : !(price > 0) ? '매도가를 넣어 주세요.' : '';
-  if (msg) { $('sBody').innerHTML = `<tr><td colspan="6" class="l empty">${msg}</td></tr>`; return; }
+  if (msg) { $('sBody').innerHTML = `<tr><td colspan="8" class="l empty">${msg}</td></tr>`; return; }
   // 실제 기록과 똑같은 calc()로 계산 (비율 매도 기록을 가정)
   const rows = SCENARIO_PCTS.map(p => {
-    const c = calc({ ticker, date, side: 'sell', mode: 'pct', amount: p, price, rebuy, memo: '' });
-    return { p, c, hold: c.q * h.price, cash: c.diff + c.q * h.price };
+    const rec = { ticker, date, side: 'sell', mode: 'pct', amount: p, price, rebuy, memo: '' };
+    const c = calc(rec);
+    const g = state.cgt ? sellGain(ticker, c.q, price) : null;
+    const t = g == null ? null : { gain: g, tax: cgtOn(g) };   // 그 해 이 매도만 있었다고 가정
+    const after = afterTaxDiff(rec, c, t);
+    return { p, c, t, after, score: state.cgt && t ? after : c.diff, hold: c.q * h.price, cash: c.diff + c.q * h.price };
   });
-  const best = rows.reduce((a, b) => b.c.diff > a.c.diff ? b : a);
+  const best = rows.reduce((a, b) => b.score > a.score ? b : a);
   $('sBody').innerHTML = rows.map(r => `<tr class="${r === best ? 'best' : ''}">
     <td class="l">${r.p}%${r === best ? '<span class="badge">가장 나음</span>' : ''}</td>
     <td>${fmt(r.c.q, 4)}</td><td>${fmt(r.cash, 0)}</td><td>${fmt(r.hold, 0)}</td>
     <td class="${cls(r.c.diff)}">${signed(r.c.diff)}</td>
-    <td class="${cls(r.c.pct)}">${r.c.pct != null ? signed(r.c.pct, 2) + '%' : '–'}</td></tr>`).join('');
+    <td class="${cls(r.c.pct)}">${r.c.pct != null ? signed(r.c.pct, 2) + '%' : '–'}</td>
+    <td class="tax-col">${r.t ? fmt(r.t.tax, 0) : '<small class="sub">평균단가 필요</small>'}</td>
+    <td class="tax-col ${r.t ? cls(r.after) : ''}">${r.t ? signed(r.after) : '–'}</td></tr>`).join('');
 }
 
 function renderAll() { renderSettings(); renderHoldings(); renderRecords(); renderSummary(); syncFormHints(); renderScenarioTickers(); autofillScenarioPrice(); renderScenario(); }
@@ -404,7 +502,8 @@ function syncFormHints() {
 }
 
 /* ---------- 이벤트 ---------- */
-for (const id of ['rate', 'fee']) $(id).addEventListener('input', e => { state[id] = num(e.target.value); save(); renderRecords(); renderSummary(); renderScenario(); });
+$('cgt').addEventListener('change', e => { state.cgt = e.target.checked; save(); syncTaxUI(); renderRecords(); renderSummary(); renderScenario(); });
+for (const id of ['rate', 'fee', 'tax']) $(id).addEventListener('input', e => { state[id] = num(e.target.value); save(); renderRecords(); renderSummary(); renderScenario(); });
 $('asOf').addEventListener('change', e => { state.asOf = e.target.value; save(); renderRecords(); renderSummary(); renderScenario(); });
 
 for (const id of ['sTicker', 'sDate']) $(id).addEventListener('change', () => { autofillScenarioPrice(); renderScenario(); });
@@ -420,6 +519,7 @@ $('hForm').addEventListener('submit', e => {
   const latest = h.history.length ? h.history[h.history.length - 1].date : '';
   const isPast = latest && date < latest;   // 지난 날짜 가격은 이력에만
   h.shares = num($('hShares').value);
+  h.avgCost = $('hCost').value === '' ? (h.avgCost ?? null) : num($('hCost').value);   // 비워 두면 기존 값 유지
   if (!isPast) h.price = price;
   upsertHistory(h, date, price);
   state.holdings[name] = h;
@@ -443,7 +543,8 @@ $('hBody').addEventListener('click', e => {
     delete state.holdings[del]; openHistory.delete(del); save(); renderAll();
   } else if (ed != null) {
     const h = state.holdings[ed];
-    $('hName').value = ed; $('hShares').value = h.shares; $('hPrice').value = h.price; $('hPrice').focus();
+    $('hName').value = ed; $('hShares').value = h.shares; $('hPrice').value = h.price;
+    $('hCost').value = h.avgCost ?? ''; $('hDate').value = localToday(); $('hPrice').focus();
   }
 });
 
