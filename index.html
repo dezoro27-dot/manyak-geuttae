@@ -85,6 +85,13 @@
   .tl-r input { width: 100%; margin-top: 6px; font-size: 13px; padding: 6px 8px; }
   .tl-r .linkbtn { border: 0; background: none; color: var(--sub); padding: 0 0 0 6px; font-size: 12px; text-decoration: underline; cursor: pointer; }
   .tl-row.due .tl-l { color: #8a5a00; }
+  .bulk-table input[type=number] { width: 96px; padding: 5px 7px; font-size: 14px; text-align: right; }
+  .bulk-table tr.off td { color: #b0aea8; }
+  .bulk-table tr.off input[type=number] { opacity: .5; }
+  .bulk-sum { font-size: 14px; margin-top: 10px; color: var(--sub); }
+  .bulk-sum b { color: var(--ink); }
+  .group-tag { font-size: 11px; background: #e3f0ec; color: var(--accent); border-radius: 999px; padding: 1px 7px; margin-left: 4px; white-space: nowrap; }
+  .breakdown { font-size: 12px; color: var(--sub); margin-top: 4px; line-height: 1.7; }
   .live-label { font-size: 12px; color: var(--sub); margin-top: 4px; }
   .ccard { border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 10px; }
   .ccard.due { border-color: #e6b94d; background: #fffcf3; }
@@ -238,6 +245,45 @@
       <button type="button" class="ghost" id="rCancel" hidden>수정 취소</button>
     </form>
     <div class="msg" id="rMsg"></div>
+  </section>
+
+  <section id="bulk">
+    <h2>여러 종목 한 번에 — 비율로 기록</h2>
+    <p class="hint" style="margin:0 0 12px">예: 보유 종목마다 20%씩 팔았다(또는 팔았더라면). 고른 종목마다 기록이 하나씩 만들어지고, 미래 점검에서는 한 장으로 묶어서 보여 줍니다.</p>
+    <div class="row">
+      <div class="wide kind" role="radiogroup" aria-label="일괄 기록 종류">
+        <label class="seg"><input type="radio" name="bKind" value="real" checked><span>내가 한 결정<small>실제로 사고팔았음</small></span></label>
+        <label class="seg"><input type="radio" name="bKind" value="whatif"><span>안 한 결정<small>만약 그랬더라면</small></span></label>
+      </div>
+      <label>날짜<input id="bDate" type="date"></label>
+      <label>구분<select id="bSide"><option value="sell">매도</option><option value="buy">매수</option></select></label>
+      <label>모든 종목 비율(%)<input id="bPct" type="number" step="any" min="0" max="100" value="20"></label>
+      <button type="button" class="ghost" id="bPctAll" style="grid-column:auto">고른 종목에 적용</button>
+    </div>
+    <p class="swipe-hint" style="margin-top:10px">표는 옆으로 밀어서 볼 수 있어요 →</p>
+    <div class="table-wrap" style="margin-top:10px">
+      <table class="bulk-table">
+        <thead><tr><th class="l"><input type="checkbox" id="bAll" checked aria-label="전체 선택"></th><th class="l">종목</th><th>보유수량</th><th>비율(%)</th><th>수량</th><th>가격</th><th>금액</th></tr></thead>
+        <tbody id="bBody"></tbody>
+      </table>
+    </div>
+    <div class="bulk-sum" id="bSum"></div>
+    <div class="row" style="margin-top:12px">
+      <label class="wide">메모 (왜 이렇게 결정했나)<input id="bMemo" placeholder="예: 시장이 과열 같아서 전 종목 20%씩 현금화"></label>
+      <div class="wide checkdate">
+        <div class="cd-title">나중에 점검할 날 <small>여러 개 고를 수 있어요</small></div>
+        <div class="quick" id="bQuick">
+          <button type="button" class="small ghost" data-preset="1w" aria-pressed="false">1주 뒤</button>
+          <button type="button" class="small ghost" data-preset="1m" aria-pressed="false">1개월 뒤</button>
+          <button type="button" class="small ghost" data-preset="3m" aria-pressed="true">3개월 뒤</button>
+          <button type="button" class="small ghost" data-preset="6m" aria-pressed="false">6개월 뒤</button>
+          <button type="button" class="small ghost" data-preset="1y" aria-pressed="false">1년 뒤</button>
+        </div>
+      </div>
+      <label class="check wide" id="bApplyWrap"><input type="checkbox" id="bApply" checked> 보유 수량·현금에도 반영 (실제로 사고판 경우)</label>
+      <button type="button" id="bSubmit">한 번에 기록</button>
+    </div>
+    <div class="msg" id="bMsg2"></div>
   </section>
 
   <section id="check">
@@ -394,6 +440,8 @@ function migrate(raw) {
     memo: String(r.memo || ''),
     // 4: 미래 점검용. 옛 기록은 점검일 없음·보유 반영 안 됨으로 둔다
     checks: cleanChecks(r),
+    group: String(r.group || ''),            // 일괄 기록 묶음 id (없으면 '')
+    groupPct: r.groupPct == null ? null : num(r.groupPct, null),
     snapshot: cleanSnapshot(r.snapshot),
     applied: r.applied === true,
     sharesDelta: num(r.sharesDelta),
@@ -643,7 +691,7 @@ function renderRecords() {
       : r.mode === 'amt' ? `${fmt(r.amount, 0)}원 (${fmt(qtyOf(r), 4)}주)` : fmt(r.amount, 4);
     return `<tr>
       <td class="l">${esc(r.date)}</td><td class="l">${esc(r.ticker)}</td>
-      <td class="l">${actionName(r)}${isWhatif(r) ? '<span class="whatif-tag">가정</span>' : ''}${r.side === 'sell' && r.rebuy > 0 ? ` · 재매수 ${fmt(r.rebuy)}` : ''}</td>
+      <td class="l">${actionName(r)}${isWhatif(r) ? '<span class="whatif-tag">가정</span>' : ''}${r.group ? `<span class="group-tag">일괄${r.groupPct != null ? ' ' + fmt(r.groupPct) + '%' : ''}</span>` : ''}${r.side === 'sell' && r.rebuy > 0 ? ` · 재매수 ${fmt(r.rebuy)}` : ''}</td>
       <td>${qtyTxt}</td><td>${fmt(r.price)}</td><td class="then">${thenTxt}</td><td>${h ? fmt(h.price) : '–'}</td>
       <td>${c ? fmt(c.t, 2) : '–'}</td>
       <td class="${c ? goodCls(r, c.diff) : ''}"><b>${c ? signed(c.diff) : '현재가 없음'}</b>${c && isWhatif(r) && c.diff ? `<small class="sub">${c.diff > 0 ? '놓친 기회' : '안 하길 잘함'}</small>` : ''}</td>
@@ -701,20 +749,26 @@ function renderAccount() {
 }
 
 /* ---------- 미래 점검 ---------- */
-// 지금 가격으로 본 그 결정의 성적
-function liveResult(r, taxes) {
-  const c = calc(r);
-  if (!c) return null;
-  const v = accountValue(), P = state.principal, wf = isWhatif(r), sell = r.side === 'sell';
-  const diff = afterTaxDiff(r, c, (taxes || cgtByRecord()).get(r.id));
+function verdictFor(r0, diff, gap) {
+  const wf = isWhatif(r0), sell = r0.side === 'sell', P = state.principal;
+  const gapTxt = gap != null ? `${signed(gap, 2)}%p` : signed(diff);
+  return Math.abs(diff) < Math.max(1, (P || accountValue()) * 0.0005) ? '거의 차이가 없었어요'
+    : wf ? (diff > 0 ? `${sell ? '팔았더라면' : '샀더라면'} 더 좋았어요 (${gapTxt} 놓침)` : `${sell ? '안 팔길' : '안 사길'} 잘했어요 (${gapTxt.replace('-', '')} 아낌)`)
+    : diff > 0 ? `잘한 결정이었어요 (${gapTxt})` : `안 하는 게 나았어요 (${gapTxt})`;
+}
+
+// 지금 가격으로 본 그 결정의 성적. 일괄 기록이면 묶인 기록들의 차이를 더한다
+function liveResult(rOrList, taxes) {
+  const rs = Array.isArray(rOrList) ? rOrList : [rOrList], r0 = rs[0];
+  taxes = taxes || cgtByRecord();
+  const parts = rs.map(r => { const c = calc(r); return c && { r, c, diff: afterTaxDiff(r, c, taxes.get(r.id)) }; });
+  if (parts.some(x => !x)) return null;
+  const v = accountValue(), P = state.principal, wf = isWhatif(r0), sell = r0.side === 'sell';
+  const diff = parts.reduce((a, x) => a + x.diff, 0);
   // 실제 결정: 그 결정만 없었다면 = 지금 − 차이 / 가정 결정: 그렇게 했다면 = 지금 + 차이
   const alt = wf ? v + diff : v - diff;
   const gap = P > 0 ? diff / P * 100 : null;
-  const gapTxt = gap != null ? `${signed(gap, 2)}%p` : signed(diff);
-  const verdict = Math.abs(diff) < Math.max(1, (P || v) * 0.0005) ? '거의 차이가 없었어요'
-    : wf ? (diff > 0 ? `${sell ? '팔았더라면' : '샀더라면'} 더 좋았어요 (${gapTxt} 놓침)` : `${sell ? '안 팔길' : '안 사길'} 잘했어요 (${gapTxt.replace('-', '')} 아낌)`)
-    : diff > 0 ? `잘한 결정이었어요 (${gapTxt})` : `안 하는 게 나았어요 (${gapTxt})`;
-  return { c, v, diff, alt, gap, verdict, retNow: accountReturn(v), retAlt: accountReturn(alt),
+  return { c: parts[0].c, parts, v, diff, alt, gap, verdict: verdictFor(r0, diff, gap), retNow: accountReturn(v), retAlt: accountReturn(alt),
     altLabel: wf ? (sell ? '팔았더라면' : '샀더라면') : (sell ? '안 팔았다면' : '안 샀다면') };
 }
 
@@ -723,12 +777,25 @@ const pointState = (p, today) => p.result ? 'done' : p.date <= today ? 'due' : '
 
 function renderCheck() {
   const today = asOfDate(), taxes = cgtByRecord();
-  const list = state.records.filter(r => r.checks.length).map(r => {
-    const st = r.checks.map(p => pointState(p, today));
-    const due = r.checks.filter((p, i) => st[i] === 'due');
-    const next = r.checks.find((p, i) => st[i] === 'future');
-    return { r, st, due, next, rank: due.length ? 0 : next ? 1 : 2, key: due.length ? due[0].date : next ? next.date : r.date };
-  }).sort((a, b) => a.rank - b.rank || a.key.localeCompare(b.key));
+  // 일괄 기록은 묶음 하나, 나머지는 기록 하나가 카드 하나
+  const groups = new Map();
+  for (const r of state.records) {
+    if (!r.checks.length) continue;
+    const k = r.group ? 'g:' + r.group : r.id;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r);
+  }
+  const list = [...groups.entries()].map(([key, rs]) => {
+    const r0 = rs[0];
+    // 묶음은 모든 기록에 결과가 있어야 그 시점 완료
+    const pts = r0.checks.map(p => {
+      const members = rs.map(r => r.checks.find(x => x.date === p.date));
+      const done = members.every(m => m && m.result);
+      return { p, members, s: done ? 'done' : p.date <= today ? 'due' : 'future' };
+    });
+    const due = pts.filter(x => x.s === 'due'), next = pts.find(x => x.s === 'future');
+    return { key, rs, r0, pts, due, next, rank: due.length ? 0 : next ? 1 : 2, sortKey: due.length ? due[0].p.date : next ? next.p.date : r0.date };
+  }).sort((a, b) => a.rank - b.rank || a.sortKey.localeCompare(b.sortKey));
   const dueCount = list.reduce((a, x) => a + x.due.length, 0);
   $('dueBanner').hidden = !dueCount;
   if (dueCount) $('dueBanner').innerHTML = `📅 점검할 시점이 <b>${dueCount}개</b> 있어요. 보유 종목 가격을 새로 넣고 결과를 기록해 보세요 →`;
@@ -737,45 +804,64 @@ function renderCheck() {
     return;
   }
   const P = state.principal;
-  $('checkList').innerHTML = list.map(({ r, st, due, next }) => {
-    const live = liveResult(r, taxes), h = state.holdings[r.ticker];
-    const what = `${esc(r.date)} · ${esc(r.ticker)} ${r.mode === 'amt' ? `${fmt(r.amount, 0)}원어치` : `${fmt(live ? live.c.q : r.amount, 4)}주`} ${actionName(r)} @ ${fmt(r.price)}`
-      + (isWhatif(r) ? '<span class="whatif-tag">가정</span>' : '');
+  $('checkList').innerHTML = list.map(({ key, rs, r0, pts, due, next }) => {
+    const isGroup = rs.length > 1 || !!r0.group;
+    const live = liveResult(rs, taxes);
+    let what;
+    if (isGroup) {
+      const pcts = [...new Set(rs.map(r => r.groupPct))];
+      const pctTxt = pcts.length === 1 && pcts[0] != null ? `${fmt(pcts[0])}% ` : '';
+      what = `${esc(r0.date)} · 일괄 ${pctTxt}${actionName(r0)} · ${rs.length}종목<span class="group-tag">일괄</span>`;
+    } else {
+      what = `${esc(r0.date)} · ${esc(r0.ticker)} ${r0.mode === 'amt' ? `${fmt(r0.amount, 0)}원어치` : `${fmt(live ? live.c.q : r0.amount, 4)}주`} ${actionName(r0)} @ ${fmt(r0.price)}`;
+    }
+    what += isWhatif(r0) ? '<span class="whatif-tag">가정</span>' : '';
     const tag = due.length ? `<span class="tag due">점검할 때예요 (${due.length})</span>`
-      : next ? `<span class="tag">다음 점검 ${esc(checkLabel(r.date, next.date))} · D-${daysBetween(today, next.date)}</span>`
+      : next ? `<span class="tag">다음 점검 ${esc(checkLabel(r0.date, next.p.date))} · D-${daysBetween(today, next.p.date)}</span>`
       : `<span class="tag">모든 시점 점검 완료</span>`;
     let body;
-    if (!live) body = `<div class="empty">${esc(r.ticker)}의 현재가가 없어 계산할 수 없습니다.</div>`;
+    if (!live) body = `<div class="empty">현재가가 없는 종목이 있어 계산할 수 없습니다.</div>`;
     else {
-      const snap = r.snapshot, retThen = snap && snap.principal > 0 ? (snap.value / snap.principal - 1) * 100 : null;
-      const priceThen = snap && snap.prices[r.ticker] != null ? snap.prices[r.ticker] : r.price;
-      const move = priceThen > 0 ? (h.price / priceThen - 1) * 100 : null;
+      const snap = r0.snapshot, retThen = snap && snap.principal > 0 ? (snap.value / snap.principal - 1) * 100 : null;
+      let extra = '';
+      if (isGroup) {
+        extra = `<div class="breakdown">${live.parts.map(x => `${esc(x.r.ticker)} <span class="${goodCls(x.r, x.diff)}">${signed(x.diff)}</span>`).join(' · ')}</div>`;
+      } else {
+        const h = state.holdings[r0.ticker];
+        const priceThen = snap && snap.prices[r0.ticker] != null ? snap.prices[r0.ticker] : r0.price;
+        const move = priceThen > 0 ? (h.price / priceThen - 1) * 100 : null;
+        if (move != null) extra = ` · ${esc(r0.ticker)} ${fmt(priceThen)} → ${fmt(h.price)} (${signed(move, 1)}%)`;
+      }
       body = `<div class="live-label">지금 기준 (${esc(today)})</div>`
         + (P > 0 ? bars(live.retNow, live.retAlt, live.altLabel) : `<div class="cmeta">투자 원금을 넣으면 계좌 수익률로 비교해 드려요.</div>`)
-        + `<div class="verdict ${goodCls(r, live.diff)}">${live.verdict}</div>
+        + `<div class="verdict ${goodCls(r0, live.diff)}">${live.verdict}</div>
         <div class="cmeta">실제 계좌 ${fmt(live.v, 0)}원 · ${live.altLabel} ${fmt(live.alt, 0)}원 · 차이 ${signed(live.diff)}원
-          ${retThen != null ? ` · 결정 당시 계좌 수익률 ${signed(retThen, 2)}%` : ''}
-          ${move != null ? ` · ${esc(r.ticker)} ${fmt(priceThen)} → ${fmt(h.price)} (${signed(move, 1)}%)` : ''}</div>`;
+          ${retThen != null ? ` · 결정 당시 계좌 수익률 ${signed(retThen, 2)}%` : ''}${isGroup ? '' : extra}</div>${isGroup ? extra : ''}`;
     }
-    const rows = r.checks.map((p, i) => {
-      const key = `${r.id}|${p.date}`, s = st[i];
+    const rows = pts.map(({ p, members, s }) => {
+      const rkey = `${key}|${p.date}`;
       let right;
       if (s === 'done') {
-        const res = p.result;
-        right = `<span class="res"><b class="${goodCls(r, res.diff)}">${res.gap != null ? signed(res.gap, 2) + '%p' : signed(res.diff) + '원'}</b> ${esc(res.verdict)}</span>
-          <small class="sub">${esc(res.at)}에 기록 · ${esc(r.ticker)} ${fmt(res.price)}${res.retNow != null && res.retAlt != null ? ` · 계좌 ${signed(res.retNow, 2)}% vs ${signed(res.retAlt, 2)}%` : ''}
-          <button type="button" class="linkbtn" data-rec="${key}">지금 값으로 다시 기록</button></small>`;
+        const res = members.map(m => m.result);
+        const diff = res.reduce((a, x) => a + x.diff, 0);
+        const gap = res.every(x => x.gap != null) ? res.reduce((a, x) => a + x.gap, 0) : null;
+        const verdict = isGroup ? verdictFor(r0, diff, gap) : res[0].verdict;
+        const r1 = res[0];
+        const acct = r1.retNow != null && gap != null ? ` · 계좌 ${signed(r1.retNow, 2)}% vs ${signed(isWhatif(r0) ? r1.retNow + gap : r1.retNow - gap, 2)}%` : '';
+        right = `<span class="res"><b class="${goodCls(r0, diff)}">${gap != null ? signed(gap, 2) + '%p' : signed(diff) + '원'}</b> ${esc(verdict)}</span>
+          <small class="sub">${esc(r1.at)}에 기록${isGroup ? '' : ` · ${esc(r0.ticker)} ${fmt(r1.price)}`}${acct}
+          <button type="button" class="linkbtn" data-rec="${esc(rkey)}">지금 값으로 다시 기록</button></small>`;
       } else if (s === 'due') {
-        right = live ? `<button type="button" class="small" data-rec="${key}">지금 결과 기록하기</button>
+        right = live ? `<button type="button" class="small" data-rec="${esc(rkey)}">지금 결과 기록하기</button>
           <small class="sub">보유 종목 가격을 먼저 새로 넣은 뒤 누르세요</small>` : '<span class="future">현재가가 필요해요</span>';
       } else right = `<span class="future">D-${daysBetween(today, p.date)} · 그날 가격을 넣고 기록하면 돼요</span>`;
-      const reviewBox = s === 'future' ? '' : `<input data-creview="${key}" value="${esc(p.review)}" placeholder="이 시점 회고 (선택)">`;
-      return `<div class="tl-row ${s}"><span class="tl-l">${esc(checkLabel(r.date, p.date))}<small>${esc(p.date)}</small></span>
+      const reviewBox = s === 'future' ? '' : `<input data-creview="${esc(rkey)}" value="${esc(p.review)}" placeholder="이 시점 회고 (선택)">`;
+      return `<div class="tl-row ${s}"><span class="tl-l">${esc(checkLabel(r0.date, p.date))}<small>${esc(p.date)}</small></span>
         <div class="tl-r">${right}${reviewBox}</div></div>`;
     }).join('');
     return `<div class="ccard ${due.length ? 'due' : ''} ${!due.length && !next ? 'done' : ''}">
       <div class="chead"><span class="t">${what}</span>${tag}</div>
-      ${r.memo ? `<div class="why">그때 이유: “${esc(r.memo)}”</div>` : ''}
+      ${r0.memo ? `<div class="why">그때 이유: “${esc(r0.memo)}”</div>` : ''}
       ${body}
       <div class="tl">${rows}</div>
     </div>`;
@@ -837,7 +923,7 @@ function renderScenario() {
     <td class="tax-col ${r.t ? cls(r.after) : ''}">${r.t ? signed(r.after) : '–'}</td></tr>`).join('');
 }
 
-function renderAll() { renderSettings(); renderHoldings(); renderRecords(); renderSummary(); syncFormHints(); renderScenarioTickers(); autofillScenarioPrice(); renderScenario(); }
+function renderAll() { renderSettings(); renderHoldings(); renderRecords(); renderSummary(); syncFormHints(); renderScenarioTickers(); autofillScenarioPrice(); renderScenario(); renderBulk(); }
 
 const formKind = () => document.querySelector('input[name="rKind"]:checked').value;
 
@@ -1048,22 +1134,129 @@ $('rForm').addEventListener('submit', e => {
     + (r.checks.length ? ` 점검 ${r.checks.length}번(${r.checks.map(p => checkLabel(r.date, p.date)).join('·')})을 미래 점검에서 확인할 수 있어요.` : '');
 });
 
-const findPoint = key => {
-  const cut = key.lastIndexOf('|'), r = state.records.find(x => x.id === key.slice(0, cut));
-  return r ? { r, p: r.checks.find(p => p.date === key.slice(cut + 1)) } : {};
+// 카드 키: 단일 기록 "id|날짜", 일괄 묶음 "g:묶음id|날짜". 회고는 묶음의 첫 기록에 둔다
+const findPoints = key => {
+  const cut = key.lastIndexOf('|'), head = key.slice(0, cut), date = key.slice(cut + 1);
+  const rs = head.startsWith('g:') ? state.records.filter(r => r.group === head.slice(2)) : state.records.filter(r => r.id === head);
+  return { rs, date, points: rs.map(r => r.checks.find(p => p.date === date)) };
 };
 $('checkList').addEventListener('input', e => {
   const key = e.target.dataset.creview; if (!key) return;
-  const { p } = findPoint(key); if (p) { p.review = e.target.value; save(); }
+  const { points } = findPoints(key); if (points[0]) { points[0].review = e.target.value; save(); }
 });
 // 그 시점의 성적을 지금 가격으로 고정해 둔다 (나중에 가격이 바뀌어도 남음)
 $('checkList').addEventListener('click', e => {
   const key = e.target.dataset.rec; if (!key) return;
-  const { r, p } = findPoint(key); if (!p) return;
-  const live = liveResult(r); if (!live) return;
-  p.result = { at: asOfDate(), diff: live.diff, gap: live.gap, retNow: live.retNow, retAlt: live.retAlt,
-    price: state.holdings[r.ticker].price, verdict: live.verdict };
+  const { rs, date } = findPoints(key);
+  const taxes = cgtByRecord();
+  rs.forEach(r => {
+    const live = liveResult(r, taxes); if (!live) return;
+    let p = r.checks.find(x => x.date === date);
+    if (!p) { p = { date, result: null, review: '' }; r.checks.push(p); r.checks.sort((a, b) => a.date.localeCompare(b.date)); }
+    p.result = { at: asOfDate(), diff: live.diff, gap: live.gap, retNow: live.retNow, retAlt: live.retAlt,
+      price: state.holdings[r.ticker].price, verdict: live.verdict };
+  });
   save(); renderCheck(); renderRecords();
+});
+
+/* ---------- 여러 종목 한 번에 (비율) ---------- */
+let bulkPresets = new Set(['3m']);
+const bulkSel = {};      // 종목 → { on, pct, price } (화면에서 고친 값 기억)
+const bulkKind = () => document.querySelector('input[name="bKind"]:checked').value;
+
+function renderBulk() {
+  const names = Object.keys(state.holdings).filter(n => state.holdings[n].shares > 0).sort();
+  const date = $('bDate').value || localToday(), basePct = num($('bPct').value, 20);
+  const wf = bulkKind() === 'whatif';
+  $('bSide').options[0].textContent = wf ? '팔았더라면' : '매도';
+  $('bSide').options[1].textContent = wf ? '샀더라면' : '매수';
+  $('bApplyWrap').hidden = wf;
+  for (const b of $('bQuick').querySelectorAll('[data-preset]')) b.setAttribute('aria-pressed', bulkPresets.has(b.dataset.preset));
+  if (!names.length) { $('bBody').innerHTML = '<tr><td colspan="7" class="l empty">보유 수량이 있는 종목이 없습니다.</td></tr>'; $('bSum').textContent = ''; return; }
+  $('bBody').innerHTML = names.map(name => {
+    const h = state.holdings[name];
+    const s = bulkSel[name] ||= { on: true, pct: null, price: null };
+    const { pct, price } = bulkRow(name, date, basePct);
+    return `<tr class="${s.on ? '' : 'off'}" data-brow="${esc(name)}">
+      <td class="l"><input type="checkbox" data-bon="${esc(name)}" ${s.on ? 'checked' : ''} aria-label="${esc(name)} 포함"></td>
+      <td class="l"><b>${esc(name)}</b></td><td>${fmt(h.shares, 4)}</td>
+      <td><input type="number" step="any" min="0" max="100" data-bpct="${esc(name)}" value="${pct}" aria-label="${esc(name)} 비율"></td>
+      <td class="bq"></td>
+      <td><input type="number" step="any" min="0" data-bprice="${esc(name)}" value="${+price.toFixed(2)}" aria-label="${esc(name)} 가격"></td>
+      <td class="bamt"></td></tr>`;
+  }).join('');
+  $('bAll').checked = names.every(nm => bulkSel[nm].on);
+  recalcBulk();
+}
+
+// 종목 한 줄의 비율·가격 (직접 고친 값이 없으면 공통 비율, 그날 이력 가격 또는 현재가)
+function bulkRow(name, date, basePct) {
+  const h = state.holdings[name], s = bulkSel[name];
+  const then = date < localToday() ? priceAt(name, date) : null;
+  return { pct: s.pct ?? basePct, price: s.price ?? (then ? then.price : h.price) };
+}
+
+// 칸을 다시 그리지 않고 수량·금액·합계만 바꾼다 (입력 중 포커스 유지)
+function recalcBulk() {
+  const date = $('bDate').value || localToday(), basePct = num($('bPct').value, 20), wf = bulkKind() === 'whatif';
+  let total = 0, n = 0;
+  for (const tr of $('bBody').querySelectorAll('tr[data-brow]')) {
+    const name = tr.dataset.brow, h = state.holdings[name], { pct, price } = bulkRow(name, date, basePct);
+    const q = h.shares * pct / 100, amt = q * price;
+    tr.querySelector('.bq').textContent = fmt(q, 4); tr.querySelector('.bamt').textContent = fmt(amt, 0);
+    if (bulkSel[name].on) { total += amt; n++; }
+  }
+  const v = accountValue();
+  $('bSum').innerHTML = `<b>${n}종목</b> · 약 <b>${fmt(total, 0)}원</b>어치 ${wf ? ($('bSide').value === 'sell' ? '팔았더라면' : '샀더라면') : ($('bSide').value === 'sell' ? '매도' : '매수')}`
+    + (v > 0 ? ` · 계좌 평가액의 <b>${fmt(total / v * 100, 1)}%</b>` : '')
+    + (date < localToday() ? ' · 가격은 그날 이력 가격(없으면 현재가)이에요' : '');
+  $('bSubmit').textContent = n ? `${n}종목 한 번에 기록` : '한 번에 기록';
+}
+
+$('bulk').addEventListener('input', e => {
+  const t = e.target, d = t.dataset;
+  if (d.bpct != null) { bulkSel[d.bpct].pct = num(t.value); recalcBulk(); }
+  else if (d.bprice != null) { bulkSel[d.bprice].price = num(t.value); recalcBulk(); }
+});
+$('bulk').addEventListener('change', e => {
+  const t = e.target, d = t.dataset;
+  if (d.bon != null) { bulkSel[d.bon].on = t.checked; renderBulk(); }
+  else if (t.id === 'bAll') { for (const k in bulkSel) bulkSel[k].on = t.checked; renderBulk(); }
+  else if (t.id === 'bDate') { for (const k in bulkSel) bulkSel[k].price = null; renderBulk(); }   // 날짜 바뀌면 그날 가격으로
+  else if (t.name === 'bKind' || t.id === 'bSide') renderBulk();
+});
+$('bPct').addEventListener('input', () => { for (const k in bulkSel) bulkSel[k].pct = null; renderBulk(); });
+$('bPctAll').addEventListener('click', () => { for (const k in bulkSel) if (bulkSel[k].on) bulkSel[k].pct = null; renderBulk(); });
+$('bQuick').addEventListener('click', e => {
+  const k = e.target.dataset.preset; if (!k) return;
+  bulkPresets.has(k) ? bulkPresets.delete(k) : bulkPresets.add(k); renderBulk();
+});
+
+$('bSubmit').addEventListener('click', () => {
+  const date = $('bDate').value || localToday(), side = $('bSide').value, kind = bulkKind();
+  const apply = kind === 'real' && $('bApply').checked;
+  const picked = Object.keys(bulkSel).filter(n => bulkSel[n].on && state.holdings[n] && state.holdings[n].shares > 0);
+  const rows = picked.map(n => {
+    const h = state.holdings[n], s = bulkSel[n];
+    const pct = s.pct ?? num($('bPct').value, 20);
+    const then = date < localToday() ? priceAt(n, date) : null;
+    return { n, pct, q: +(h.shares * pct / 100).toFixed(6), price: s.price ?? (then ? then.price : h.price) };
+  }).filter(x => x.q > 0 && x.price > 0);
+  if (!rows.length) { $('bMsg2').textContent = '기록할 종목이 없어요. 종목을 고르고 비율과 가격을 확인해 주세요.'; return; }
+  const gid = newId(), snapshot = takeSnapshot();
+  const dates = [...new Set([...bulkPresets].map(k => CHECK_PRESETS[k](date)))].sort();
+  for (const x of rows) {
+    // 보유 %는 나중에 보유수량이 바뀌면 달라지므로, 지금 수량으로 고정해 저장
+    const r = { id: newId(), kind, date, ticker: x.n, side, mode: 'qty', amount: x.q, price: x.price, rebuy: null,
+      memo: $('bMemo').value.trim(), checks: dates.map(d => ({ date: d, result: null, review: '' })),
+      group: gid, groupPct: x.pct, snapshot, applied: false, sharesDelta: 0, cashDelta: 0 };
+    state.records.push(r);
+    if (apply) applyToHoldings(r);
+  }
+  save(); renderAll();
+  $('bMemo').value = '';
+  $('bMsg2').textContent = `${rows.length}종목을 한 번에 기록했어요.` + (apply ? ' 보유 수량·현금에도 반영했어요.' : '')
+    + (dates.length ? ` 미래 점검에서 한 장으로 묶어 보여 드려요.` : '');
 });
 
 $('rCancel').addEventListener('click', () => { resetRecordForm(); $('rMsg').textContent = '수정을 취소했습니다.'; });
@@ -1150,6 +1343,12 @@ function demoState() {
         memo: '떨어질 때 팔까 고민했지만 버팀',
         checks: [ck(addDays(m(-1), 7), -161875, 98000, '안 팔길 잘했어요 (0.16%p 아낌)', ''), ck(T), ck(m(2))],
         applied: false, sharesDelta: 0, cashDelta: 0, snapshot: snap(-1, 103000000, 0, { SNDK: 95000 }) },
+      // 일괄 기록 예시: 한 달 전 보유 종목마다 10%씩 팔았더라면
+      ...[['NVDA', 8, 285000], ['SNDK', 25, 95000], ['PLTR', 12.5, 175000], ['MU', 20, 140000]].map(([t, q, price], i) => ({
+        id: 'demog' + i, kind: 'whatif', date: m(-1), ticker: t, side: 'sell', mode: 'qty', amount: q, price, rebuy: null,
+        memo: '시장이 과열 같아서 전 종목 10%씩 줄일까 고민', group: 'demog', groupPct: 10,
+        checks: [ck(addDays(m(-1), 7), [-36000, -50000, 12000, -20000][i], 0, ''), ck(T), ck(m(2))],
+        applied: false, sharesDelta: 0, cashDelta: 0, snapshot: snap(-1, 103000000, 0, {}) })),
     ],
   };
 }
@@ -1169,7 +1368,7 @@ $('demoExit').addEventListener('click', () => {
   history.replaceState(null, '', location.pathname);
 });
 
-$('rDate').value = localToday(); $('hDate').value = localToday();
+$('rDate').value = localToday(); $('hDate').value = localToday(); $("bDate").value = localToday();
 renderScenarioTickers(); autofillScenarioPrice();
 syncCheckDate();
 renderAll(); autofillThenPrice();
