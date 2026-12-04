@@ -10,6 +10,7 @@
     --accent: #2f6f5e; --good: #2f7d4f; --bad: #c0392b; --soft: #eef4f1;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--ink);
     font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
   main { max-width: 960px; margin: 0 auto; padding: 20px 16px 60px; }
@@ -80,6 +81,15 @@
   .verdict { font-size: 15px; font-weight: 700; margin: 8px 0 4px; }
   .cmeta { font-size: 12px; color: var(--sub); }
   .ccard textarea { min-height: 54px; font-family: inherit; font-size: 14px; margin-top: 8px; }
+  .kind { display: flex; gap: 8px; width: 100%; }
+  .seg { flex: 1; cursor: pointer; position: relative; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg span { display: block; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; color: var(--ink); font-size: 14px; font-weight: 600; background: #fff; }
+  .seg small { display: block; font-weight: 400; color: var(--sub); font-size: 12px; margin-top: 1px; }
+  .seg input:checked + span { border-color: var(--accent); background: var(--soft); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .whatif-tag { font-size: 11px; background: #ece8fb; color: #4b3a99; border-radius: 999px; padding: 1px 7px; margin-left: 4px; white-space: nowrap; }
+  .watch-tag { font-size: 11px; background: #f0efea; color: var(--sub); border-radius: 999px; padding: 1px 7px; margin-left: 4px; }
   .swipe-hint { display: none; }
   /* 표 첫 열(날짜·종목)은 가로로 밀어도 남겨 둔다 */
   .table-wrap tr:not(.detail) > :first-child { position: sticky; left: 0; background: var(--card); z-index: 1; }
@@ -116,7 +126,7 @@
 <body>
 <main>
   <h1>만약 그때</h1>
-  <p class="lead">그때 팔지(사지) 않았다면 지금 어땠을지, 가상으로 계산해 보는 기록장입니다.</p>
+  <p class="lead">그때 팔지 않았다면, 그때 이 주식을 샀더라면 — 지금 어땠을지 가상으로 계산해 보는 기록장입니다.</p>
   <a class="banner" id="dueBanner" href="#check" hidden></a>
 
   <section id="settings">
@@ -165,10 +175,16 @@
   <section id="add">
     <h2 id="rTitle">매매 기록 추가</h2>
     <form id="rForm" class="row">
+      <div class="wide kind" role="radiogroup" aria-label="기록 종류">
+        <label class="seg"><input type="radio" name="rKind" value="real" checked><span>내가 한 결정<small>실제로 사고팔았음</small></span></label>
+        <label class="seg"><input type="radio" name="rKind" value="whatif"><span>안 한 결정<small>만약 그때 샀더라면·팔았더라면</small></span></label>
+      </div>
       <label>날짜<input id="rDate" type="date" required></label>
       <label>종목<select id="rTicker" required></select></label>
+      <label id="rNewNameWrap" hidden>새 종목명<input id="rNewName" placeholder="예: 테슬라"></label>
+      <label id="rNewPriceWrap" hidden>그 종목 현재가<input id="rNewPrice" type="number" step="any" min="0"></label>
       <label>구분<select id="rSide"><option value="sell">매도</option><option value="buy">매수</option></select></label>
-      <label>방식<select id="rMode"><option value="qty">수량</option><option value="pct">보유 %</option></select></label>
+      <label>방식<select id="rMode"><option value="qty">수량</option><option value="amt">금액</option><option value="pct">보유 %</option></select></label>
       <label id="rAmountLabel">수량<input id="rAmount" type="number" step="any" min="0" required></label>
       <label><span>체결가 <small id="rPriceHint" class="auto"></small></span><input id="rPrice" type="number" step="any" min="0" required></label>
       <label id="rRebuyWrap">재매수가 (선택)<input id="rRebuy" type="number" step="any" min="0"></label>
@@ -216,6 +232,7 @@
       </table>
     </div>
     <p class="hint">차이가 +면 그때의 결정이 더 나았던 것, −면 아쉬웠던 것입니다.
+      <span class="whatif-tag">가정</span> 기록(안 한 결정)은 +면 그렇게 했으면 더 벌었을 금액(놓친 기회), −면 안 하길 잘한 금액이며, 요약의 실제 결정 합계에는 넣지 않습니다.
       그때 가격은 가격 이력에서 기록일 당일이나 그 직전 날짜의 가격을 찾아 보여 줍니다.</p>
   </section>
 
@@ -255,8 +272,9 @@
 
 <script>
 const KEY = 'counterfactual-v1';
-const SCHEMA = 4;   // 2: holdings[종목].history 추가 / 3: tax·cgt, holdings[종목].avgCost 추가
+const SCHEMA = 5;   // 2: holdings[종목].history 추가 / 3: tax·cgt, holdings[종목].avgCost 추가
                     // 4: principal·cash, records의 checkDate·snapshot·review·applied
+                    // 5: records의 kind('real'|'whatif'), mode에 'amt'(금액) 추가
 
 // 해외주식 양도소득세 (참고용 계산) — 바뀌면 여기만 고치면 된다
 const CGT_RATE = 0.22;            // 세율 22% (지방소득세 포함)
@@ -317,7 +335,8 @@ function migrate(raw) {
     date: String(r.date || ''),
     ticker: String(r.ticker || ''),
     side: r.side === 'buy' ? 'buy' : 'sell',
-    mode: r.mode === 'pct' ? 'pct' : 'qty',
+    mode: ['pct', 'amt'].includes(r.mode) ? r.mode : 'qty',
+    kind: r.kind === 'whatif' ? 'whatif' : 'real',   // 옛 기록은 모두 실제로 한 결정
     amount: num(r.amount),
     price: num(r.price),
     rebuy: r.rebuy === '' || r.rebuy == null ? null : num(r.rebuy, null),
@@ -347,6 +366,7 @@ const years = (from, to) => (new Date(to) - new Date(from)) / (365.25 * 864e5);
 const feeRate = () => (state.fee + state.tax) / 100;   // calc()의 "수수료·세금" 자리
 
 function qtyOf(r) {
+  if (r.mode === 'amt') return r.price > 0 ? r.amount / r.price : 0;   // 금액 ÷ 체결가
   if (r.mode !== 'pct') return r.amount;
   const h = state.holdings[r.ticker];
   return h ? h.shares * r.amount / 100 : 0;
@@ -385,7 +405,7 @@ function cgtByRecord() {
   if (!state.cgt) return out;
   const years = {};
   for (const r of state.records) {
-    if (r.side !== 'sell') continue;
+    if (r.side !== 'sell' || r.kind === 'whatif') continue;   // 실제로 판 것만 과세
     const g = sellGain(r.ticker, qtyOf(r), r.price);
     if (g == null) { out.set(r.id, { missing: true }); continue; }
     (years[r.date.slice(0, 4)] ||= []).push({ r, g });
@@ -427,6 +447,12 @@ function applyToHoldings(r) {
   h.shares += r.sharesDelta; state.cash += r.cashDelta; r.applied = true;
   return true;
 }
+const isWhatif = r => r.kind === 'whatif';
+// 기록이 말하는 행동 이름: 실제면 "매도", 가정이면 "팔았더라면"
+const actionName = r => isWhatif(r) ? (r.side === 'sell' ? '팔았더라면' : '샀더라면') : (r.side === 'sell' ? '매도' : '매수');
+// 가정 기록에서 diff > 0 은 "그렇게 했으면 더 벌었다" = 놓친 기회 → 색은 반대로
+const goodCls = (r, diff) => cls(isWhatif(r) ? -diff : diff);
+
 function revertFromHoldings(r) {
   if (!r.applied) return;
   const h = state.holdings[r.ticker];
@@ -512,7 +538,7 @@ function renderHoldings() {
     const h = state.holdings[n], open = openHistory.has(n);
     const spark = h.history.length >= 2 ? lineChart(h.history, 110, 30)
       : `<span class="spark-empty">${h.history.length ? '가격 1개' : '이력 없음'}</span>`;
-    let row = `<tr><td class="l"><b>${esc(n)}</b></td><td>${fmt(h.shares, 4)}</td><td>${fmt(h.price)}</td>
+    let row = `<tr><td class="l"><b>${esc(n)}</b>${h.shares > 0 ? '' : '<span class="watch-tag">관심</span>'}</td><td>${fmt(h.shares, 4)}</td><td>${fmt(h.price)}</td>
       <td>${fmt(h.shares * h.price, 0)}</td><td>${h.avgCost == null ? '–' : fmt(h.avgCost)}</td>
       <td class="l">${spark}</td>
       <td><button class="small ghost" data-hhist="${esc(n)}" aria-expanded="${open}">이력 ${h.history.length}</button>
@@ -528,8 +554,17 @@ function renderHoldings() {
     return row;
   }).join('') : `<tr><td colspan="7" class="l empty">먼저 보유 종목과 현재가를 넣어 주세요.</td></tr>`;
   const sel = $('rTicker'), cur = sel.value;
-  sel.innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
-  if (names.includes(cur)) sel.value = cur;
+  sel.innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}${state.holdings[n].shares > 0 ? '' : ' (관심)'}</option>`).join('')
+    + `<option value="${NEW_TICKER}">+ 다른 종목 (안 가진 종목)</option>`;
+  if (names.includes(cur) || cur === NEW_TICKER) sel.value = cur;
+  syncNewTicker();
+}
+
+// 종목 목록에 없는 주식은 폼에서 바로 "관심 종목"(보유 0주)으로 만든다
+const NEW_TICKER = '__new__';
+function syncNewTicker() {
+  const isNew = $('rTicker').value === NEW_TICKER;
+  $('rNewNameWrap').hidden = !isNew; $('rNewPriceWrap').hidden = !isNew;
 }
 
 function renderRecords() {
@@ -538,14 +573,15 @@ function renderRecords() {
   $('rBody').innerHTML = rows.length ? rows.map(r => {
     const c = calc(r), h = state.holdings[r.ticker], then = priceAt(r.ticker, r.date);
     const thenTxt = then ? `${fmt(then.price)}${then.date !== r.date ? ` <small>(${esc(then.date.slice(5))})</small>` : ''}` : '–';
-    const qtyTxt = r.mode === 'pct' ? `${fmt(r.amount)}% (${fmt(c ? c.q : null, 4)})` : fmt(r.amount, 4);
+    const qtyTxt = r.mode === 'pct' ? `${fmt(r.amount)}% (${fmt(c ? c.q : null, 4)})`
+      : r.mode === 'amt' ? `${fmt(r.amount, 0)}원 (${fmt(qtyOf(r), 4)}주)` : fmt(r.amount, 4);
     return `<tr>
       <td class="l">${esc(r.date)}</td><td class="l">${esc(r.ticker)}</td>
-      <td class="l">${r.side === 'sell' ? '매도' : '매수'}${r.side === 'sell' && r.rebuy > 0 ? ` · 재매수 ${fmt(r.rebuy)}` : ''}</td>
+      <td class="l">${actionName(r)}${isWhatif(r) ? '<span class="whatif-tag">가정</span>' : ''}${r.side === 'sell' && r.rebuy > 0 ? ` · 재매수 ${fmt(r.rebuy)}` : ''}</td>
       <td>${qtyTxt}</td><td>${fmt(r.price)}</td><td class="then">${thenTxt}</td><td>${h ? fmt(h.price) : '–'}</td>
       <td>${c ? fmt(c.t, 2) : '–'}</td>
-      <td class="${c ? cls(c.diff) : ''}"><b>${c ? signed(c.diff) : '현재가 없음'}</b></td>
-      <td class="${c ? cls(c.pct) : ''}">${c && c.pct != null ? signed(c.pct, 2) + '%' : '–'}</td>
+      <td class="${c ? goodCls(r, c.diff) : ''}"><b>${c ? signed(c.diff) : '현재가 없음'}</b>${c && isWhatif(r) && c.diff ? `<small class="sub">${c.diff > 0 ? '놓친 기회' : '안 하길 잘함'}</small>` : ''}</td>
+      <td class="${c ? goodCls(r, c.pct) : ''}">${c && c.pct != null ? signed(c.pct, 2) + '%' : '–'}</td>
       ${taxCells(r, c, taxes.get(r.id))}
       <td class="memo">${esc(r.memo)}${r.checkDate ? `<small class="sub">점검 ${esc(r.checkDate)}</small>` : ''}${r.applied ? '<small class="sub">보유 반영됨</small>' : ''}</td>
       <td><button class="small ghost" data-redit="${r.id}">수정</button>
@@ -555,7 +591,7 @@ function renderRecords() {
 
 function taxCells(r, c, t) {
   if (!state.cgt) return '<td class="tax-col"></td><td class="tax-col"></td>';
-  if (r.side !== 'sell') return '<td class="tax-col">–</td><td class="tax-col">–</td>';
+  if (r.side !== 'sell' || isWhatif(r)) return '<td class="tax-col">–</td><td class="tax-col">–</td>';
   if (!c) return '<td class="tax-col">–</td><td class="tax-col">–</td>';
   if (!t || t.missing) return '<td class="tax-col"><small class="sub">평균단가 필요</small></td><td class="tax-col">–</td>';
   const after = afterTaxDiff(r, c, t);
@@ -564,11 +600,12 @@ function taxCells(r, c, t) {
 }
 
 function renderSummary() {
-  let sell = 0, buy = 0, n = 0, missing = 0, taxSum = 0, after = 0, noCost = 0;
+  let sell = 0, buy = 0, n = 0, missing = 0, taxSum = 0, after = 0, noCost = 0, wSum = 0, wN = 0;
   const taxes = cgtByRecord();
   for (const r of state.records) {
     const c = calc(r);
     if (!c) { missing++; continue; }
+    if (isWhatif(r)) { wN++; wSum += c.diff; continue; }   // 안 한 결정은 따로 모은다
     n++; if (r.side === 'sell') sell += c.diff; else buy += c.diff;
     const t = taxes.get(r.id);
     if (t && t.missing) noCost++;
@@ -579,13 +616,14 @@ function renderSummary() {
   const value = Object.values(state.holdings).reduce((a, h) => a + h.shares * h.price, 0);
   const k = (label, v, c = '') => `<div class="kpi"><div class="k">${label}</div><div class="v ${c}">${v}</div></div>`;
   $('kpis').innerHTML =
-    k('계산된 기록', `${n}건${missing ? ` <small style="font-size:12px;color:var(--sub)">(현재가 없음 ${missing})</small>` : ''}`) +
+    k('계산된 기록', `${n}건${wN ? ` <small style="font-size:12px;color:var(--sub)">+ 가정 ${wN}</small>` : ''}${missing ? ` <small style="font-size:12px;color:var(--sub)">(현재가 없음 ${missing})</small>` : ''}`) +
     k('매도 결정 합계', signed(sell), cls(sell)) +
     k('매수 결정 합계', signed(buy), cls(buy)) +
     k('전체 차이', signed(total), cls(total)) +
     k('보유 평가액 대비', value > 0 ? signed(total / value * 100, 2) + '%' : '–', cls(total)) +
     (state.cgt ? k(`양도세 합계 <span class="ref">참고용</span>`, fmt(taxSum, 0) + (noCost ? ` <small style="font-size:12px;color:var(--sub)">(평단 없음 ${noCost})</small>` : '')) +
-      k('세후 전체 차이', signed(after), cls(after)) : '');
+      k('세후 전체 차이', signed(after), cls(after)) : '') +
+    (wN ? k(`안 한 결정 <span class="whatif-tag">가정</span>`, `${signed(wSum)}<small style="display:block;font-size:12px;font-weight:400;color:var(--sub)">${wSum > 0 ? '했으면 더 벌었을 금액 (놓친 기회)' : wSum < 0 ? '안 하길 잘해서 피한 손실' : ''}</small>`, cls(-wSum)) : '');
   renderAccount(); renderCheck();
 }
 
@@ -613,24 +651,30 @@ function renderCheck() {
   const v = accountValue(), P = state.principal;
   $('checkList').innerHTML = list.map(({ r, left }) => {
     const c = calc(r), h = state.holdings[r.ticker];
-    const what = `${esc(r.date)} · ${esc(r.ticker)} ${fmt(c ? c.q : r.amount, 4)}주 ${r.side === 'sell' ? '매도' : '매수'} @ ${fmt(r.price)}`;
+    const what = `${esc(r.date)} · ${esc(r.ticker)} ${r.mode === 'amt' ? `${fmt(r.amount, 0)}원어치` : `${fmt(c ? c.q : r.amount, 4)}주`} ${actionName(r)} @ ${fmt(r.price)}`
+      + (isWhatif(r) ? '<span class="whatif-tag">가정</span>' : '');
     const tag = left > 0 ? `<span class="tag">점검일 ${esc(r.checkDate)} · D-${left}</span>`
       : r.review ? `<span class="tag">회고 완료</span>` : `<span class="tag due">점검할 때예요 (${esc(r.checkDate)})</span>`;
     let body;
     if (!c) body = `<div class="empty">${esc(r.ticker)}의 현재가가 없어 계산할 수 없습니다.</div>`;
     else {
       const diff = afterTaxDiff(r, c, taxes.get(r.id));
-      const without = v - diff;                         // 그 결정만 없었다면의 계좌 평가액
+      // 실제 결정: 그 결정만 없었다면 = 지금 − 차이 / 가정 결정: 그렇게 했다면 = 지금 + 차이
+      const wf = isWhatif(r);
+      const without = wf ? v + diff : v - diff;
       const retNow = accountReturn(v), retWithout = accountReturn(without);
       const snap = r.snapshot, retThen = snap && snap.principal > 0 ? (snap.value / snap.principal - 1) * 100 : null;
       const priceThen = snap && snap.prices[r.ticker] != null ? snap.prices[r.ticker] : r.price;
       const move = priceThen > 0 ? (h.price / priceThen - 1) * 100 : null;
       const gapTxt = P > 0 ? `${signed(diff / P * 100, 2)}%p` : signed(diff);
+      const sell = r.side === 'sell';
       const verdict = Math.abs(diff) < Math.max(1, (P || v) * 0.0005) ? '거의 차이가 없었어요'
+        : wf ? (diff > 0 ? `${sell ? '팔았더라면' : '샀더라면'} 더 좋았어요 (${gapTxt} 놓침)` : `${sell ? '안 팔길' : '안 사길'} 잘했어요 (${gapTxt.replace('-', '')} 아낌)`)
         : diff > 0 ? `잘한 결정이었어요 (${gapTxt})` : `안 하는 게 나았어요 (${gapTxt})`;
-      body = (P > 0 ? bars(retNow, retWithout, r.side) : `<div class="cmeta">투자 원금을 넣으면 계좌 수익률로 비교해 드려요.</div>`) +
-        `<div class="verdict ${cls(diff)}">${verdict}</div>
-        <div class="cmeta">실제 계좌 ${fmt(v, 0)}원 · 안 했다면 ${fmt(without, 0)}원 · 차이 ${signed(diff)}원
+      const altLabel = wf ? (sell ? '팔았더라면' : '샀더라면') : (sell ? '안 팔았다면' : '안 샀다면');
+      body = (P > 0 ? bars(retNow, retWithout, altLabel) : `<div class="cmeta">투자 원금을 넣으면 계좌 수익률로 비교해 드려요.</div>`) +
+        `<div class="verdict ${goodCls(r, diff)}">${verdict}</div>
+        <div class="cmeta">실제 계좌 ${fmt(v, 0)}원 · ${altLabel} ${fmt(without, 0)}원 · 차이 ${signed(diff)}원
           ${retThen != null ? ` · 결정 당시 계좌 수익률 ${signed(retThen, 2)}%` : ''}
           ${move != null ? ` · ${esc(r.ticker)} ${fmt(priceThen)} → ${fmt(h.price)} (${signed(move, 1)}%)` : ''}
           ${left > 0 ? ' · 아직 점검일 전이라 중간 성적입니다' : ''}</div>`;
@@ -645,7 +689,7 @@ function renderCheck() {
 }
 
 // 두 수익률을 0을 기준으로 한 막대로 비교
-function bars(a, b, side) {
+function bars(a, b, altLabel) {
   const m = Math.max(Math.abs(a), Math.abs(b), 1), lo = Math.min(0, a, b), hi = Math.max(0, a, b), span = hi - lo || m;
   const pos = x => ((x - lo) / span) * 100;
   const bar = (label, x) => {
@@ -654,7 +698,7 @@ function bars(a, b, side) {
       <span class="fill" style="left:${l}%;width:${Math.max(w, 0.5)}%;background:${x >= 0 ? 'var(--good)' : 'var(--bad)'}"></span></div>
       <span class="val ${cls(x)}">${signed(x, 2)}%</span></div>`;
   };
-  return `<div class="bars">${bar('지금 실제 계좌', a)}${bar(side === 'sell' ? '안 팔았다면' : '안 샀다면', b)}</div>`;
+  return `<div class="bars">${bar('지금 실제 계좌', a)}${bar(altLabel, b)}</div>`;
 }
 
 /* ---------- 시나리오 비교 ---------- */
@@ -701,10 +745,18 @@ function renderScenario() {
 
 function renderAll() { renderSettings(); renderHoldings(); renderRecords(); renderSummary(); syncFormHints(); renderScenarioTickers(); autofillScenarioPrice(); renderScenario(); }
 
+const formKind = () => document.querySelector('input[name="rKind"]:checked').value;
+
 function syncFormHints() {
-  const pct = $('rMode').value === 'pct';
-  $('rAmountLabel').firstChild.textContent = pct ? '보유 비율(%)' : '수량';
+  const mode = $('rMode').value, wf = formKind() === 'whatif';
+  $('rAmountLabel').firstChild.textContent = mode === 'pct' ? '보유 비율(%)' : mode === 'amt' ? '금액(원)' : '수량';
   $('rRebuyWrap').style.display = $('rSide').value === 'sell' ? '' : 'none';
+  // 안 한 결정: "샀더라면 / 팔았더라면", 보유에 반영하지 않음
+  $('rSide').options[0].textContent = wf ? '팔았더라면' : '매도';
+  $('rSide').options[1].textContent = wf ? '샀더라면' : '매수';
+  $('rApplyWrap').hidden = wf;
+  $('rPrice').previousElementSibling.firstChild.textContent = wf ? '가격 ' : '체결가 ';
+  $('rMemo').placeholder = wf ? '예: 살까 하다가 비싸 보여서 안 샀음' : '예: 너무 올라서 일부 차익 실현';
 }
 
 /* ---------- 이벤트 ---------- */
@@ -760,6 +812,12 @@ $('hBody').addEventListener('click', e => {
 
 $('rSide').addEventListener('change', syncFormHints);
 $('rMode').addEventListener('change', syncFormHints);
+for (const el of document.querySelectorAll('input[name="rKind"]')) el.addEventListener('change', () => {
+  // 안 한 결정은 대개 "샀더라면"이라 매수로 바꿔 준다
+  if (formKind() === 'whatif' && !editingId) $('rSide').value = 'buy';
+  syncFormHints();
+});
+$('rTicker').addEventListener('change', syncNewTicker);
 
 // 날짜·종목을 고르면 이력에서 그때 가격을 찾아 체결가에 넣어 준다 (직접 쓴 값은 건드리지 않음)
 let priceAuto = false;
@@ -791,6 +849,7 @@ function readRecordForm() {
     rebuy: $('rSide').value === 'sell' && $('rRebuy').value !== '' ? num($('rRebuy').value) : null,
     memo: $('rMemo').value.trim(),
     checkDate: $('rCheck').value,
+    kind: formKind(),
   };
 }
 let editingId = null;   // 수정 중인 기록 id (없으면 새로 추가)
@@ -819,13 +878,29 @@ function fillRecordForm(r) {
   $('rDate').value = r.date; sel.value = r.ticker; $('rSide').value = r.side; $('rMode').value = r.mode;
   $('rAmount').value = r.amount; $('rPrice').value = r.price; $('rRebuy').value = r.rebuy ?? ''; $('rMemo').value = r.memo;
   $('rCheck').value = r.checkDate; checkMonths = -1; $('rApply').checked = r.applied;
+  document.querySelector(`input[name="rKind"][value="${r.kind}"]`).checked = true; syncNewTicker();
   priceAuto = false; autofillThenPrice(); syncFormHints();
 }
 
 $('rForm').addEventListener('submit', e => {
   e.preventDefault();
+  let created = '';
+  if ($('rTicker').value === NEW_TICKER) {
+    // 안 가진 종목: 관심 종목(0주)으로 만들고, 현재가와 그때 가격을 이력에 넣는다
+    const name = $('rNewName').value.trim(), now = num($('rNewPrice').value, NaN);
+    if (!name) { $('rMsg').textContent = '새 종목명을 넣어 주세요.'; $('rNewName').focus(); return; }
+    if (!(now > 0)) { $('rMsg').textContent = '그 종목의 현재가를 넣어 주세요. 지금과 비교하려면 필요해요.'; $('rNewPrice').focus(); return; }
+    if (!state.holdings[name]) {
+      const h = { shares: 0, price: now, history: [], avgCost: null };
+      upsertHistory(h, localToday(), now);
+      state.holdings[name] = h; created = name;
+    }
+    const rp = num($('rPrice').value, NaN), rd = $('rDate').value;
+    if (rp > 0 && rd && rd < localToday()) upsertHistory(state.holdings[name], rd, rp);
+    renderHoldings(); $('rTicker').value = name;
+  }
   if (!$('rTicker').value) { $('rMsg').textContent = '먼저 보유 종목을 추가해 주세요.'; return; }
-  const data = readRecordForm(), apply = $('rApply').checked;
+  const data = readRecordForm(), apply = $('rApply').checked && data.kind === 'real';
   const i = editingId ? state.records.findIndex(r => r.id === editingId) : -1;
   let r, note = '';
   if (i >= 0) {
@@ -843,6 +918,7 @@ $('rForm').addEventListener('submit', e => {
   }
   save(); resetRecordForm(); renderAll();
   $('rMsg').textContent = (i >= 0 ? '기록을 수정했습니다.' : '기록을 추가했습니다.')
+    + (created ? ` ${created}을(를) 관심 종목으로 추가했어요.` : '')
     + (r.applied ? ' 보유 수량·현금에도 반영했어요.' : '') + note
     + (r.checkDate ? ` ${r.checkDate}에 미래 점검에서 확인할 수 있어요.` : '');
 });
