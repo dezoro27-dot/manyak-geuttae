@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>만약 그때</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #222; --sub: #6b6b6b; --line: #e4e2dc;
+    --accent: #2f6f5e; --good: #2f7d4f; --bad: #c0392b; --soft: #eef4f1;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .lead { color: var(--sub); margin: 0 0 18px; font-size: 14px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  label { display: flex; flex-direction: column; font-size: 12px; color: var(--sub); gap: 4px; }
+  input, select, textarea { font: inherit; color: var(--ink); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; min-width: 0; }
+  input[type=number] { width: 120px; }
+  textarea { width: 100%; min-height: 90px; font-size: 13px; font-family: ui-monospace, Menlo, monospace; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+  button.ghost { background: #fff; color: var(--accent); }
+  button.small { padding: 4px 9px; font-size: 13px; }
+  button.danger { border-color: var(--bad); color: var(--bad); background: #fff; }
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; white-space: nowrap; }
+  th, td { padding: 8px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+  th { color: var(--sub); font-weight: 600; font-size: 12px; }
+  th.l, td.l { text-align: left; }
+  td.memo { white-space: normal; min-width: 120px; text-align: left; color: var(--sub); }
+  .good { color: var(--good); } .bad { color: var(--bad); }
+  .empty { color: var(--sub); font-size: 14px; padding: 8px 0; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  .kpi { background: var(--soft); border-radius: 10px; padding: 12px; }
+  .kpi .k { font-size: 12px; color: var(--sub); }
+  .kpi .v { font-size: 20px; font-weight: 700; margin-top: 2px; }
+  .hint { font-size: 12px; color: var(--sub); margin: 8px 0 0; }
+  .msg { font-size: 13px; color: var(--accent); min-height: 1.4em; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>만약 그때</h1>
+  <p class="lead">그때 팔지(사지) 않았다면 지금 어땠을지, 가상으로 계산해 보는 기록장입니다.</p>
+
+  <section id="settings">
+    <h2>설정</h2>
+    <div class="row">
+      <label>연 현금 수익률(%)<input id="rate" type="number" step="0.1"></label>
+      <label>수수료·세금(%)<input id="fee" type="number" step="0.01"></label>
+      <label>기준일 (비우면 오늘)<input id="asOf" type="date"></label>
+    </div>
+    <p class="hint">매도 후 재매수하지 않은 돈은 연 현금 수익률로 불어났다고 보고 계산합니다.</p>
+  </section>
+
+  <section id="holdings">
+    <h2>보유 종목·현재가</h2>
+    <form id="hForm" class="row">
+      <label>종목명<input id="hName" required placeholder="예: AAPL"></label>
+      <label>보유수량<input id="hShares" type="number" step="any" min="0" required></label>
+      <label>현재가<input id="hPrice" type="number" step="any" min="0" required></label>
+      <button type="submit">저장</button>
+    </form>
+    <p class="hint">같은 종목명으로 다시 저장하면 수량·현재가가 바뀝니다.</p>
+    <div class="table-wrap" style="margin-top:10px">
+      <table>
+        <thead><tr><th class="l">종목</th><th>보유수량</th><th>현재가</th><th>평가액</th><th></th></tr></thead>
+        <tbody id="hBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="add">
+    <h2>매매 기록 추가</h2>
+    <form id="rForm" class="row">
+      <label>날짜<input id="rDate" type="date" required></label>
+      <label>종목<select id="rTicker" required></select></label>
+      <label>구분<select id="rSide"><option value="sell">매도</option><option value="buy">매수</option></select></label>
+      <label>방식<select id="rMode"><option value="qty">수량</option><option value="pct">보유 %</option></select></label>
+      <label id="rAmountLabel">수량<input id="rAmount" type="number" step="any" min="0" required></label>
+      <label>체결가<input id="rPrice" type="number" step="any" min="0" required></label>
+      <label id="rRebuyWrap">재매수가 (선택)<input id="rRebuy" type="number" step="any" min="0"></label>
+      <label style="flex:1 1 180px">메모<input id="rMemo"></label>
+      <button type="submit" id="rSubmit">추가</button>
+    </form>
+    <div class="msg" id="rMsg"></div>
+  </section>
+
+  <section id="summary">
+    <h2>요약</h2>
+    <div class="kpis" id="kpis"></div>
+  </section>
+
+  <section id="records">
+    <h2>매매 기록</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th class="l">날짜</th><th class="l">종목</th><th class="l">구분</th><th>수량</th><th>체결가</th>
+          <th>현재가</th><th>기간(년)</th><th>차이</th><th>보유 대비</th><th class="l">메모</th><th></th>
+        </tr></thead>
+        <tbody id="rBody"></tbody>
+      </table>
+    </div>
+    <p class="hint">차이가 +면 그때의 결정이 더 나았던 것, −면 아쉬웠던 것입니다.</p>
+  </section>
+
+  <section id="backup">
+    <h2>백업</h2>
+    <div class="row">
+      <button type="button" id="bExport">파일로 내보내기</button>
+      <button type="button" class="ghost" id="bCopy">복사</button>
+      <label class="ghost" style="flex-direction:row;align-items:center">
+        <input type="file" id="bFile" accept="application/json,.json" style="max-width:220px">
+      </label>
+    </div>
+    <textarea id="bText" placeholder="백업 내용을 붙여 넣고 [복원]을 누르세요" style="margin-top:10px"></textarea>
+    <div class="row" style="margin-top:8px"><button type="button" class="ghost" id="bRestore">복원</button></div>
+    <div class="msg" id="bMsg"></div>
+  </section>
+</main>
+
+<script>
+const KEY = 'counterfactual-v1';
+const SCHEMA = 1;
+
+function localToday() {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 10);
+}
+const num = (v, d = 0) => { const n = parseFloat(v); return Number.isFinite(n) ? n : d; };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n, d = 2) => n == null || !Number.isFinite(n) ? '–' : n.toLocaleString('ko-KR', { maximumFractionDigits: d });
+const signed = (n, d = 0) => n == null || !Number.isFinite(n) ? '–' : (n > 0 ? '+' : '') + fmt(n, d);
+const cls = n => n > 0 ? 'good' : n < 0 ? 'bad' : '';
+const $ = id => document.getElementById(id);
+
+/* ---------- 저장·마이그레이션 ---------- */
+function defaults() { return { schema: SCHEMA, rate: 3, fee: 0.25, asOf: '', holdings: {}, records: [] }; }
+
+// 어떤 모양의 옛 데이터가 와도 현재 구조로 맞춰 준다 (복원에도 같이 씀)
+function migrate(raw) {
+  const s = defaults();
+  if (!raw || typeof raw !== 'object') return s;
+  s.rate = num(raw.rate, s.rate);
+  s.fee = num(raw.fee, s.fee);
+  s.asOf = typeof raw.asOf === 'string' ? raw.asOf : '';
+  const hs = raw.holdings && typeof raw.holdings === 'object' ? raw.holdings : {};
+  for (const [name, h] of Object.entries(hs)) {
+    if (!h || typeof h !== 'object') continue;
+    s.holdings[name] = { shares: num(h.shares), price: num(h.price) };
+  }
+  const rs = Array.isArray(raw.records) ? raw.records : [];
+  s.records = rs.filter(r => r && typeof r === 'object').map(r => ({
+    id: r.id || newId(),
+    date: String(r.date || ''),
+    ticker: String(r.ticker || ''),
+    side: r.side === 'buy' ? 'buy' : 'sell',
+    mode: r.mode === 'pct' ? 'pct' : 'qty',
+    amount: num(r.amount),
+    price: num(r.price),
+    rebuy: r.rebuy === '' || r.rebuy == null ? null : num(r.rebuy, null),
+    memo: String(r.memo || ''),
+  }));
+  return s;
+}
+function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function load() {
+  try { const s = localStorage.getItem(KEY); return migrate(s ? JSON.parse(s) : null); }
+  catch (e) { return defaults(); }
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+
+let state = load();
+
+/* ---------- 계산 (로직 고정) ---------- */
+const asOfDate = () => state.asOf || localToday();
+const years = (from, to) => (new Date(to) - new Date(from)) / (365.25 * 864e5);
+const feeRate = () => state.fee / 100;
+
+function qtyOf(r) {
+  if (r.mode !== 'pct') return r.amount;
+  const h = state.holdings[r.ticker];
+  return h ? h.shares * r.amount / 100 : 0;
+}
+
+function calc(r) {
+  const h = state.holdings[r.ticker];
+  if (!h || !(h.price > 0)) return null;
+  const t = years(r.date, asOfDate());
+  const rr = state.rate / 100, f = feeRate(), q = qtyOf(r), P = h.price;
+  let diff;
+  if (r.side === 'sell') {
+    const net = q * r.price * (1 - f);
+    const cashNow = r.rebuy > 0 ? net / r.rebuy * P : net * Math.pow(1 + rr, t);
+    diff = cashNow - q * P;
+  } else {
+    diff = q * P - q * r.price * (1 + f) * Math.pow(1 + rr, t);
+  }
+  const base = h.shares * P;
+  return { t, q, diff, pct: base > 0 ? diff / base * 100 : null };
+}
+
+/* ---------- 화면 ---------- */
+function renderSettings() {
+  $('rate').value = state.rate; $('fee').value = state.fee; $('asOf').value = state.asOf;
+}
+
+function renderHoldings() {
+  const names = Object.keys(state.holdings).sort();
+  $('hBody').innerHTML = names.length ? names.map(n => {
+    const h = state.holdings[n];
+    return `<tr><td class="l"><b>${esc(n)}</b></td><td>${fmt(h.shares, 4)}</td><td>${fmt(h.price)}</td>
+      <td>${fmt(h.shares * h.price, 0)}</td>
+      <td><button class="small ghost" data-hedit="${esc(n)}">불러오기</button>
+      <button class="small danger" data-hdel="${esc(n)}">삭제</button></td></tr>`;
+  }).join('') : `<tr><td colspan="5" class="l empty">먼저 보유 종목과 현재가를 넣어 주세요.</td></tr>`;
+  const sel = $('rTicker'), cur = sel.value;
+  sel.innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  if (names.includes(cur)) sel.value = cur;
+}
+
+function renderRecords() {
+  const rows = [...state.records].sort((a, b) => b.date.localeCompare(a.date));
+  $('rBody').innerHTML = rows.length ? rows.map(r => {
+    const c = calc(r), h = state.holdings[r.ticker];
+    const qtyTxt = r.mode === 'pct' ? `${fmt(r.amount)}% (${fmt(c ? c.q : null, 4)})` : fmt(r.amount, 4);
+    return `<tr>
+      <td class="l">${esc(r.date)}</td><td class="l">${esc(r.ticker)}</td>
+      <td class="l">${r.side === 'sell' ? '매도' : '매수'}${r.side === 'sell' && r.rebuy > 0 ? ` · 재매수 ${fmt(r.rebuy)}` : ''}</td>
+      <td>${qtyTxt}</td><td>${fmt(r.price)}</td><td>${h ? fmt(h.price) : '–'}</td>
+      <td>${c ? fmt(c.t, 2) : '–'}</td>
+      <td class="${c ? cls(c.diff) : ''}"><b>${c ? signed(c.diff) : '현재가 없음'}</b></td>
+      <td class="${c ? cls(c.pct) : ''}">${c && c.pct != null ? signed(c.pct, 2) + '%' : '–'}</td>
+      <td class="memo">${esc(r.memo)}</td>
+      <td><button class="small danger" data-rdel="${r.id}">삭제</button></td></tr>`;
+  }).join('') : `<tr><td colspan="11" class="l empty">아직 기록이 없습니다.</td></tr>`;
+}
+
+function renderSummary() {
+  let sell = 0, buy = 0, n = 0, missing = 0;
+  for (const r of state.records) {
+    const c = calc(r);
+    if (!c) { missing++; continue; }
+    n++; if (r.side === 'sell') sell += c.diff; else buy += c.diff;
+  }
+  const total = sell + buy;
+  const value = Object.values(state.holdings).reduce((a, h) => a + h.shares * h.price, 0);
+  const k = (label, v, c = '') => `<div class="kpi"><div class="k">${label}</div><div class="v ${c}">${v}</div></div>`;
+  $('kpis').innerHTML =
+    k('계산된 기록', `${n}건${missing ? ` <small style="font-size:12px;color:var(--sub)">(현재가 없음 ${missing})</small>` : ''}`) +
+    k('매도 결정 합계', signed(sell), cls(sell)) +
+    k('매수 결정 합계', signed(buy), cls(buy)) +
+    k('전체 차이', signed(total), cls(total)) +
+    k('보유 평가액 대비', value > 0 ? signed(total / value * 100, 2) + '%' : '–', cls(total));
+}
+
+function renderAll() { renderSettings(); renderHoldings(); renderRecords(); renderSummary(); syncFormHints(); }
+
+function syncFormHints() {
+  const pct = $('rMode').value === 'pct';
+  $('rAmountLabel').firstChild.textContent = pct ? '보유 비율(%)' : '수량';
+  $('rRebuyWrap').style.display = $('rSide').value === 'sell' ? '' : 'none';
+}
+
+/* ---------- 이벤트 ---------- */
+for (const id of ['rate', 'fee']) $(id).addEventListener('input', e => { state[id] = num(e.target.value); save(); renderRecords(); renderSummary(); });
+$('asOf').addEventListener('change', e => { state.asOf = e.target.value; save(); renderRecords(); renderSummary(); });
+
+$('hForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const name = $('hName').value.trim();
+  if (!name) return;
+  state.holdings[name] = { ...(state.holdings[name] || {}), shares: num($('hShares').value), price: num($('hPrice').value) };
+  save(); e.target.reset(); renderAll(); $('rTicker').value = name;
+});
+
+$('hBody').addEventListener('click', e => {
+  const del = e.target.dataset.hdel, ed = e.target.dataset.hedit;
+  if (del != null) {
+    const used = state.records.filter(r => r.ticker === del).length;
+    if (!confirm(used ? `${del} 종목을 지울까요? 이 종목 기록 ${used}건은 남지만 현재가가 없어 계산되지 않습니다.` : `${del} 종목을 지울까요?`)) return;
+    delete state.holdings[del]; save(); renderAll();
+  } else if (ed != null) {
+    const h = state.holdings[ed];
+    $('hName').value = ed; $('hShares').value = h.shares; $('hPrice').value = h.price; $('hPrice').focus();
+  }
+});
+
+$('rSide').addEventListener('change', syncFormHints);
+$('rMode').addEventListener('change', syncFormHints);
+
+function readRecordForm() {
+  return {
+    date: $('rDate').value, ticker: $('rTicker').value, side: $('rSide').value, mode: $('rMode').value,
+    amount: num($('rAmount').value), price: num($('rPrice').value),
+    rebuy: $('rSide').value === 'sell' && $('rRebuy').value !== '' ? num($('rRebuy').value) : null,
+    memo: $('rMemo').value.trim(),
+  };
+}
+function resetRecordForm() {
+  const keepTicker = $('rTicker').value;
+  $('rForm').reset(); $('rDate').value = localToday(); $('rTicker').value = keepTicker; syncFormHints();
+}
+
+$('rForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!$('rTicker').value) { $('rMsg').textContent = '먼저 보유 종목을 추가해 주세요.'; return; }
+  state.records.push({ id: newId(), ...readRecordForm() });
+  save(); resetRecordForm(); renderRecords(); renderSummary();
+  $('rMsg').textContent = '기록을 추가했습니다.';
+});
+
+$('rBody').addEventListener('click', e => {
+  const id = e.target.dataset.rdel;
+  if (id && confirm('이 기록을 지울까요?')) {
+    state.records = state.records.filter(r => r.id !== id); save(); renderRecords(); renderSummary();
+  }
+});
+
+/* ---------- 백업 ---------- */
+const backupText = () => JSON.stringify({ app: 'counterfactual', exportedAt: new Date().toISOString(), ...state }, null, 2);
+$('bExport').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([backupText()], { type: 'application/json' }));
+  a.download = `만약그때-백업-${localToday()}.json`; a.click(); URL.revokeObjectURL(a.href);
+});
+$('bCopy').addEventListener('click', async () => {
+  const t = backupText(); $('bText').value = t;
+  try { await navigator.clipboard.writeText(t); $('bMsg').textContent = '복사했습니다.'; }
+  catch (e) { $('bText').select(); $('bMsg').textContent = '아래 칸의 내용을 직접 복사해 주세요.'; }
+});
+$('bFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (f) $('bText').value = await f.text();
+});
+$('bRestore').addEventListener('click', () => {
+  let raw;
+  try { raw = JSON.parse($('bText').value); } catch (e) { $('bMsg').textContent = '백업 내용을 읽을 수 없습니다. JSON 형식인지 확인해 주세요.'; return; }
+  if (!raw || typeof raw !== 'object' || (!raw.holdings && !raw.records)) { $('bMsg').textContent = '만약 그때 백업이 아닌 것 같습니다.'; return; }
+  if (!confirm('지금 데이터를 백업 내용으로 바꿀까요?')) return;
+  state = migrate(raw); save(); renderAll(); $('bMsg').textContent = '복원했습니다.';
+});
+
+$('rDate').value = localToday();
+renderAll();
+</script>
+</body>
+</html>
