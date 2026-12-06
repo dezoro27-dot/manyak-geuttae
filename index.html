@@ -92,9 +92,16 @@
   .kind { display: flex; gap: 8px; width: 100%; }
   .seg { flex: 1; cursor: pointer; position: relative; }
   .seg input { position: absolute; opacity: 0; pointer-events: none; }
-  .seg span { display: block; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; color: var(--ink); font-size: 14px; font-weight: 700; background: var(--field); }
-  .seg small { display: block; font-weight: 400; color: var(--sub); font-size: 12px; margin-top: 1px; }
+  /* 기록 종류 선택 버튼 (내가 한 결정 / 안 한 결정) — 크게, 앞에 색 점 */
+  .seg span { position: relative; display: block; border: 1.5px solid var(--line); border-radius: 14px; padding: 15px 14px 14px 40px; color: var(--ink);
+    font-size: 17px; font-weight: 800; letter-spacing: -0.01em; background: var(--field); min-height: 72px; }
+  .seg span::before { content: ""; position: absolute; left: 14px; top: 19px; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line); background: var(--field); }
+  .seg small { display: block; font-weight: 500; color: var(--sub); font-size: 13px; margin-top: 3px; letter-spacing: 0; }
   .seg input:checked + span { border-color: var(--accent); background: var(--soft); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .seg input:checked + span::before { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 3px var(--field); }
+  .seg input[value="whatif"]:checked + span { border-color: var(--violet-ink); background: var(--violet-bg); box-shadow: 0 0 0 1px var(--violet-ink) inset; }
+  .seg input[value="whatif"]:checked + span::before { border-color: var(--violet-ink); background: var(--violet-ink); }
+  .seg input[value="whatif"]:checked + span small { color: var(--violet-ink); opacity: .8; }
   .seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
   .checkdate { display: flex; flex-direction: column; gap: 8px; width: 100%; }
   .cd-title { font-size: 12px; color: var(--sub); font-weight: 500; }
