@@ -167,6 +167,13 @@
   .ccard.whatif .ctitle .cact { color: var(--violet-ink); }
   .csub { font-size: 13px; color: var(--sub); margin-top: 3px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; }
   .chead .tag { flex: none; margin-top: 3px; }
+  .csub { gap: 6px; font-size: 14px; }
+  .csub .cdate { font-weight: 700; color: var(--ink); }
+  .kind-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 4px 11px 4px 9px; margin-left: 4px; white-space: nowrap; }
+  .kind-pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .kind-pill.whatif { background: var(--violet-bg); color: var(--violet-ink); }
+  .kind-pill.real { background: var(--soft); color: var(--accent); }
+  .csub .group-tag { font-size: 13px; padding: 4px 10px; }
   .tag { font-size: 12px; border-radius: 999px; padding: 2px 9px; background: var(--soft); color: var(--accent); white-space: nowrap; font-weight: 600; }
   .tag.due { background: var(--warn-bg); color: var(--warn-ink); }
   .why { font-size: 13px; color: var(--sub); margin: 6px 0 10px; }
@@ -974,13 +981,13 @@ function renderCheck() {
       const pctTxt = pcts.length === 1 && pcts[0] != null ? `${fmt(pcts[0])}% ` : '';
       const names = rs.map(r => r.ticker), shown = names.slice(0, 4).join(', ') + (names.length > 4 ? ` 외 ${names.length - 4}` : '');
       title = `<span class="cname">${rs.length}종목</span> <span class="cact">${pctTxt}일괄 ${actionName(r0)}</span>`;
-      sub = `${esc(r0.date)} · ${esc(shown)}<span class="group-tag">일괄</span>`;
+      sub = `<span class="cdate">${esc(r0.date)}</span> · ${esc(shown)}<span class="group-tag">일괄</span>`;
     } else {
       const size = r0.mode === 'amt' ? `${wonShort(r0.amount)}어치` : `${fmt(live ? live.c.q : r0.amount, 4)}주`;
       title = `<span class="cname">${esc(r0.ticker)}</span> <span class="cact">${size} ${actionName(r0)}</span>`;
-      sub = `${esc(r0.date)} · 1주 ${fmt(r0.price)}원`;
+      sub = `<span class="cdate">${esc(r0.date)}</span> · 1주 ${fmt(r0.price)}원`;
     }
-    sub += isWhatif(r0) ? '<span class="whatif-tag">안 한 결정</span>' : '<span class="group-tag">내가 한 결정</span>';
+    sub += isWhatif(r0) ? '<span class="kind-pill whatif">안 한 결정</span>' : '<span class="kind-pill real">내가 한 결정</span>';
     const tag = due.length ? `<span class="tag due">점검할 때예요 (${due.length})</span>`
       : next ? `<span class="tag">다음 점검 ${esc(checkLabel(r0.date, next.p.date))} · D-${daysBetween(today, next.p.date)}</span>`
       : `<span class="tag">모든 시점 점검 완료</span>`;
