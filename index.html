@@ -155,11 +155,18 @@
   .taxbox { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
 
   /* ---------- 미래 점검 카드 ---------- */
-  .ccard { border: 1px solid var(--line); border-radius: 14px; padding: 15px; margin-bottom: 10px; background: var(--card); }
-  .ccard.due { border-color: var(--warn-line); background: color-mix(in srgb, var(--warn-bg) 45%, var(--card)); }
+  .ccard { border: 1px solid var(--line); border-left: 5px solid var(--accent); border-radius: 14px; padding: 16px 16px 15px; margin-bottom: 12px; background: var(--card); }
+  .ccard.whatif { border-left-color: var(--violet-ink); }
+  .ccard.due { border-top-color: var(--warn-line); border-right-color: var(--warn-line); border-bottom-color: var(--warn-line); background: color-mix(in srgb, var(--warn-bg) 45%, var(--card)); }
   .ccard.done { opacity: .85; }
-  .chead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; align-items: baseline; }
-  .chead .t { font-weight: 700; }
+  .chead { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+  .ctitle-wrap { min-width: 0; }
+  .ctitle { font-size: 20px; line-height: 1.3; letter-spacing: -0.02em; }
+  .ctitle .cname { font-weight: 800; }
+  .ctitle .cact { font-weight: 600; color: var(--ink); }
+  .ccard.whatif .ctitle .cact { color: var(--violet-ink); }
+  .csub { font-size: 13px; color: var(--sub); margin-top: 3px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; }
+  .chead .tag { flex: none; margin-top: 3px; }
   .tag { font-size: 12px; border-radius: 999px; padding: 2px 9px; background: var(--soft); color: var(--accent); white-space: nowrap; font-weight: 600; }
   .tag.due { background: var(--warn-bg); color: var(--warn-ink); }
   .why { font-size: 13px; color: var(--sub); margin: 6px 0 10px; }
@@ -250,6 +257,9 @@
     table.stack tr.detail { display: block; padding: 0 0 12px; border-bottom: 1px solid var(--line); }
     table.stack tr.detail td { display: block; padding: 12px; }
     .m-date { color: var(--sub); font-size: 12px; font-weight: 400; }
+    .chead { flex-direction: column; gap: 8px; }
+    .chead .tag { margin-top: 0; align-self: flex-start; }
+    .ctitle { font-size: 19px; }
   }
 </style>
 </head>
@@ -498,6 +508,14 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmt = (n, d = 2) => n == null || !Number.isFinite(n) ? '–' : n.toLocaleString('ko-KR', { maximumFractionDigits: d });
 const signed = (n, d = 0) => n == null || !Number.isFinite(n) ? '–' : (n > 0 ? '+' : '') + fmt(n, d);
 const cls = n => n > 0 ? 'good' : n < 0 ? 'bad' : '';
+// 큰 금액을 읽기 쉽게: 10,000,000 → "1,000만 원", 150,000,000 → "1억 5,000만 원"
+function wonShort(n) {
+  if (!Number.isFinite(n)) return '–';
+  const eok = Math.floor(n / 1e8), man = Math.round((n % 1e8) / 1e4);
+  if (n >= 1e8) return `${fmt(eok, 0)}억${man ? ' ' + fmt(man, 0) + '만' : ''} 원`;
+  if (n >= 1e4) return `${fmt(n / 1e4, 1)}만 원`;
+  return `${fmt(n, 0)}원`;
+}
 const $ = id => document.getElementById(id);
 
 /* ---------- 저장·마이그레이션 ---------- */
@@ -949,15 +967,20 @@ function renderCheck() {
   $('checkList').innerHTML = list.map(({ key, rs, r0, pts, due, next }) => {
     const isGroup = rs.length > 1 || !!r0.group;
     const live = liveResult(rs, taxes);
-    let what;
+    // 제목(크게): 종목 + 무엇을 했나 / 부제(작게): 날짜·가격·꼬리표
+    let title, sub;
     if (isGroup) {
       const pcts = [...new Set(rs.map(r => r.groupPct))];
       const pctTxt = pcts.length === 1 && pcts[0] != null ? `${fmt(pcts[0])}% ` : '';
-      what = `${esc(r0.date)} · 일괄 ${pctTxt}${actionName(r0)} · ${rs.length}종목<span class="group-tag">일괄</span>`;
+      const names = rs.map(r => r.ticker), shown = names.slice(0, 4).join(', ') + (names.length > 4 ? ` 외 ${names.length - 4}` : '');
+      title = `<span class="cname">${rs.length}종목</span> <span class="cact">${pctTxt}일괄 ${actionName(r0)}</span>`;
+      sub = `${esc(r0.date)} · ${esc(shown)}<span class="group-tag">일괄</span>`;
     } else {
-      what = `${esc(r0.date)} · ${esc(r0.ticker)} ${r0.mode === 'amt' ? `${fmt(r0.amount, 0)}원어치` : `${fmt(live ? live.c.q : r0.amount, 4)}주`} ${actionName(r0)} @ ${fmt(r0.price)}`;
+      const size = r0.mode === 'amt' ? `${wonShort(r0.amount)}어치` : `${fmt(live ? live.c.q : r0.amount, 4)}주`;
+      title = `<span class="cname">${esc(r0.ticker)}</span> <span class="cact">${size} ${actionName(r0)}</span>`;
+      sub = `${esc(r0.date)} · 1주 ${fmt(r0.price)}원`;
     }
-    what += isWhatif(r0) ? '<span class="whatif-tag">가정</span>' : '';
+    sub += isWhatif(r0) ? '<span class="whatif-tag">안 한 결정</span>' : '<span class="group-tag">내가 한 결정</span>';
     const tag = due.length ? `<span class="tag due">점검할 때예요 (${due.length})</span>`
       : next ? `<span class="tag">다음 점검 ${esc(checkLabel(r0.date, next.p.date))} · D-${daysBetween(today, next.p.date)}</span>`
       : `<span class="tag">모든 시점 점검 완료</span>`;
@@ -1002,8 +1025,8 @@ function renderCheck() {
       return `<div class="tl-row ${s}"><span class="tl-l">${esc(checkLabel(r0.date, p.date))}<small>${esc(p.date)}</small></span>
         <div class="tl-r">${right}${reviewBox}</div></div>`;
     }).join('');
-    return `<div class="ccard ${due.length ? 'due' : ''} ${!due.length && !next ? 'done' : ''}">
-      <div class="chead"><span class="t">${what}</span>${tag}</div>
+    return `<div class="ccard ${isWhatif(r0) ? 'whatif' : 'real'} ${due.length ? 'due' : ''} ${!due.length && !next ? 'done' : ''}">
+      <div class="chead"><div class="ctitle-wrap"><div class="ctitle">${title}</div><div class="csub">${sub}</div></div>${tag}</div>
       ${r0.memo ? `<div class="why">그때 이유: “${esc(r0.memo)}”</div>` : ''}
       ${body}
       <div class="tl">${rows}</div>
